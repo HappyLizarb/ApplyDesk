@@ -1,0 +1,14 @@
+{
+  "name": "applydesk-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based interface tests for ApplyDesk",
+  "scripts": {
+    "test": "node --experimental-vm-modules --test --test-concurrency=1 tests/*.test.mjs tests/*.test.cjs tests/*.test.js",
+    "test:browser": "node --test --test-concurrency=1 tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

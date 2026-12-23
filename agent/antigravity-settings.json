@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp(applydesk/*)"
+    ],
+    "deny": [
+      "command(*)",
+      "write_file(*)",
+      "read_url(*)"
+    ]
+  }
+}

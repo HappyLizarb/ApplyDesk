@@ -1,0 +1,165 @@
+/* Reading widths and section cards keep long forms grouped without boxing every row. */
+main:not([data-view=applications])>*{max-width:1120px;margin-inline:auto}
+main:not([data-view=applications])>.page-head{margin-bottom:24px}
+main:not([data-view=applications]) .page-head h1{font-size:27px;letter-spacing:-.7px}
+.panel-heading h2{margin:0;line-height:1.4}
+main button:not(.quiet):not(.doc-link):not(.job-title):not(.row-remove){border-radius:4px}
+main .panel-heading>button:not(.primary){border-color:var(--border)}
+main .panel-heading>button:hover{border-color:var(--accent)}
+.form-grid>label,.form-grid>fieldset{min-width:0}
+.form-grid input,.form-grid select{min-height:42px}
+.form-grid textarea{min-height:108px}
+@media(max-width:720px){
+  main:not([data-view=applications])>.page-head{margin-bottom:20px}
+  .panel-heading h2{font-size:17px}
+  .form-footer{bottom:12px}
+}
+/* Editable timeline rows preserve profile hierarchy without enclosing each field. */
+.profile-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;padding:24px 0;border-bottom:1px solid var(--border)}
+.profile-entry:first-child{padding-top:0}
+.profile-entry:last-child{padding-bottom:0;border-bottom:0}
+.entry-body{min-width:0}
+.profile-entry input,.profile-entry textarea{margin:0;padding:4px 5px;border:1px solid transparent;background:transparent;border-radius:4px;min-width:0}
+:is(.profile-entry,.language-row,.profile-list-row) :is(input:not([type=checkbox]),textarea,select):hover{background:var(--input);border-color:var(--border)}
+:is(.profile-entry,.language-row,.profile-list-row) :is(input:not([type=checkbox]),textarea,select):focus{background:var(--input);border-color:var(--accent)}
+.profile-entry input::placeholder,.profile-entry textarea::placeholder{color:var(--muted);opacity:1;font-weight:400}
+.entry-title input{font-size:18px;font-weight:600;line-height:1.4;min-height:36px}
+.entry-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0}
+.entry-line>span{color:var(--muted);flex:none}
+.entry-company{width:min(260px,100%);min-width:0}
+.entry-job-type{width:160px;max-width:100%;min-width:0}
+.entry-employer input{font-size:14px}
+.entry-dates{column-gap:4px}
+.entry-date{width:auto;max-width:100%;min-width:0;flex:0 1 auto}
+.entry-date input{width:auto;max-width:100%;min-width:2ch;padding:4px 1px}
+.entry-dates input,.entry-location input,.entry-duration{font-size:12px;color:var(--muted)}
+.entry-duration{padding:4px 0;white-space:nowrap}
+.entry-duration:empty{display:none}
+.entry-location{width:100%}
+.entry-description,.entry-coursework{margin-top:8px}
+.entry-description textarea{line-height:1.6;min-height:0;resize:vertical}
+.entry-education-meta>div{min-width:0;max-width:100%;flex:0 1 auto}
+.entry-degree{width:220px}.entry-field{width:360px}.entry-gpa,.entry-gpa-scale{width:70px}
+.entry-education-meta input{font-size:14px}
+.entry-coursework textarea{min-height:0;padding:8px 10px;background:var(--input);border-color:var(--border)}
+.profile-entry .education-date{flex:0 1 auto;max-width:100%}
+.profile-entry .date-fields{display:flex;align-items:center;gap:3px;color:var(--muted)}
+.profile-entry .date-fields select,.profile-entry .date-fields input{width:auto;margin:0;padding:4px 1px;border:1px solid transparent;background:transparent;font-size:12px;color:var(--muted)}
+.entry-remove{align-self:start;margin-top:4px;padding:5px 0;font-size:11px}
+/* Supporting browsers size short inline facts to their content, like ordinary text. */
+@supports(field-sizing:content){
+  .entry-education-meta>div{width:auto}
+  .entry-education-meta input{field-sizing:content;width:auto;min-width:8ch;max-width:100%}
+  .profile-entry .date-fields select,.profile-entry .date-fields input{field-sizing:content;max-width:16ch}
+  .entry-company,.entry-job-type{width:auto;max-width:100%}
+  .entry-company input,.entry-job-type input{field-sizing:content;min-width:10ch;max-width:min(42ch,100%)}
+  .entry-date input{field-sizing:content;min-width:2ch;max-width:100%}
+}
+.profile-languages{position:relative;min-width:0;border:0;margin:26px 0 0;padding:0}
+.profile-languages legend{font-size:14px;font-weight:600;padding:0 0 12px}
+.language-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 0;border-bottom:1px solid var(--border)}
+.language-row:last-child{border-bottom:0;padding-bottom:0}
+.language-row input,.language-row select{min-width:0;margin:0;padding:6px 5px;border:1px solid transparent;background:transparent}
+.language-row>span{color:var(--muted);flex:none}
+.language-row input{width:140px;max-width:100%;flex:0 1 140px}
+.language-row select{width:300px;max-width:100%;flex:0 1 300px}
+.language-row .row-remove{margin:0 0 0 auto;padding:5px 0;flex:none}
+@supports(field-sizing:content){
+  .language-row input{field-sizing:content;width:auto;min-width:8ch;max-width:min(24ch,100%);flex-basis:auto}
+  .language-row select{field-sizing:content;width:auto;flex-basis:auto}
+}
+@media(max-width:720px){
+  .profile-entry{grid-template-columns:minmax(0,1fr);gap:10px;padding:20px 0}
+  .entry-remove{justify-self:end;margin:0}
+  .entry-title input{font-size:17px}
+}
+
+/* Compact lists use inline facts and row dividers instead of repeated form boxes. */
+.profile-list-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:12px 0;border-bottom:1px solid var(--border)}
+.profile-list-row:first-child{padding-top:0}
+.profile-list-row:last-child{padding-bottom:0;border-bottom:0}
+.profile-list-row>span{color:var(--muted);flex:none}
+.profile-list-row .list-primary,.profile-list-row .list-secondary{min-width:0;max-width:100%}
+.profile-list-row .list-primary{flex:0 1 240px}
+.profile-list-row .list-secondary{display:flex;align-items:center;gap:4px;flex:0 1 auto;color:var(--muted);font-size:13px}
+.profile-list-row input:not([type=checkbox]),.profile-list-row select{min-width:0;max-width:100%;margin:0;padding:5px 4px;border:1px solid transparent;background:transparent;border-radius:4px}
+.profile-list-row .list-secondary select{width:auto;max-width:100%}
+.profile-list-row .list-secondary input{width:auto;min-width:2ch;max-width:100%}
+.profile-list-row .row-remove,.profile-list-row .list-remove{flex:none;margin:0 0 0 auto;padding:5px 0;font-size:11px}
+@supports(field-sizing:content){
+  .profile-list-row .list-primary{flex-basis:auto}
+  .profile-list-row .list-primary input{field-sizing:content;width:auto;min-width:10ch;max-width:min(42ch,100%)}
+  .profile-list-row select{field-sizing:content;width:auto}
+  .profile-list-row .list-secondary input{field-sizing:content;width:auto;min-width:2ch}
+}
+@media(max-width:720px){.profile-list-row{row-gap:6px}}
+
+:is(.website-list-row,.referral-list-row) .list-secondary input{min-width:10ch}
+
+@media(max-width:650px){.website-list-row>span{display:none}}
+
+/* The email connection sits beside the field's label, so the input keeps its full width. */
+.email-field{position:relative}
+.email-field [data-mailbox]{position:absolute;top:0;right:0;padding:0;font-size:11px;color:var(--accent)}
+
+.profile-detail-list{margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}
+.profile-detail-list .panel-heading :is(h3,h4){margin:0;font-size:14px;font-weight:600}
+
+/* Each resume is one block: its file on the first line, the jobs it is for on the second. */
+.resume-row{padding:14px 0;border-bottom:1px solid var(--border)}
+.resume-row:first-of-type,.panel-heading+.resume-row{padding-top:0}
+.resume-row:has(+.profile-add){padding-bottom:0;border-bottom:0}
+.file-head{display:flex;align-items:center;gap:8px;min-width:0}
+.file-head .icon{flex:none;color:var(--accent)}
+.file-head strong{flex:1;min-width:0;font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.file-head button{flex:none;padding:5px 0 5px 10px;font-size:11px}
+[data-files] h4{margin:22px 0 8px;font-size:13px;font-weight:600}
+.profile-list-row.resume-details{padding:4px 0 0;border:0}
+.resume-details .list-primary{margin-left:-4px}
+.resume-details .list-primary input::placeholder{color:var(--muted);opacity:1}
+.resume-details .role-levels{flex:0 1 auto;width:max-content;min-width:min(180px,100%);max-width:min(720px,100%)}
+.resume-details .level-picker{width:100%;margin:0}
+.resume-details .level-picker summary{min-height:32px;padding:5px 8px}
+.resume-details .level-menu{width:min(280px,100%)}
+.resume-details .level-picker summary>span:last-child{flex:none}
+.resume-details .level-menu .check-label{align-items:center;gap:9px}
+.resume-details .level-menu input[type=checkbox]{margin:0;padding:0;flex:0 0 15px}
+
+/* Small bottom actions keep each list open for another entry. */
+.profile-add{display:block;margin-top:14px;padding:4px 0;font-size:12px;color:var(--accent);border:0;background:transparent}
+.profile-add:hover,.authorization-status:hover{text-decoration:underline;background:transparent}
+.entry-gpa-pair{display:flex;align-items:center;gap:4px}
+.entry-gpa-pair>div{min-width:0;max-width:100%}
+.entry-gpa-pair>span{color:var(--muted)}
+.entry-gpa-pair input{min-width:5ch;max-width:16ch}
+@supports(field-sizing:content){.entry-gpa-pair>div{width:auto}}
+.authorization-status{padding:4px;font-size:12px;color:var(--accent)}
+.authorization-dialog{width:min(520px,calc(100vw - 32px))}
+.authorization-details{display:grid;gap:16px}
+.authorization-details p{margin:0}
+.clearance-options{display:grid;gap:10px}
+
+/* One small button stays in the same corner area whether the sidebar is open or hidden. */
+#toggle-sidebar{position:fixed;top:14px;left:calc(var(--sidebar-width) - 48px);z-index:6;padding:7px;border-radius:4px;color:var(--muted)}
+#toggle-sidebar:hover{color:var(--text)}
+#toggle-sidebar[aria-expanded=false]{left:14px}
+.shell:has(>.sidebar[hidden])>main{margin-left:0;width:100%}
+.shell:has(>.sidebar[hidden])>main:not([data-view=applications]){padding-left:62px}
+.shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:62px}
+@media(max-width:720px){
+  #toggle-sidebar,#toggle-sidebar[aria-expanded=false]{position:absolute;left:10px;top:16px}
+  .sidebar{padding-left:54px}
+  .shell:has(>.sidebar[hidden])>main:not([data-view=applications]){padding-left:16px}
+  .shell:has(>.sidebar[hidden])>main:not([data-view=applications])>.page-head{margin-left:42px}
+  .shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:58px}
+}
+
+/* Employer accounts read as one line per employer, with its password beside it. */
+.account-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 24px;padding:16px 0;border-bottom:1px solid var(--border)}
+.account-row:first-child{padding-top:0}
+.account-row:last-child{padding-bottom:0;border-bottom:0}
+.account-identity{min-width:0;overflow-wrap:anywhere}
+.account-identity h3{margin:0 0 3px}
+.account-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
+.account-actions button{padding:5px 8px;font-size:12px;color:var(--accent)}
+.account-password{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere;user-select:all;margin-right:6px}

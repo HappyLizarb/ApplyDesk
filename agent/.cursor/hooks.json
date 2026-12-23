@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "matcher": "Shell|Write|Delete",
+        "command": "exit 2",
+        "failClosed": true
+      }
+    ]
+  }
+}

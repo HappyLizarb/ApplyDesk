@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "applydesk": {
+      "command": "./start.sh",
+      "args": ["--mcp"]
+    }
+  }
+}

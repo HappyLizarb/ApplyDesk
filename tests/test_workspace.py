@@ -1,0 +1,145 @@
+"""Workspace and HTTP boundaries exercised without real accounts or API keys."""
+
+import base64
+import unittest
+from unittest.mock import patch
+
+from agent_server_helpers import AgentServerFixture
+from applydesk.profile import empty_profile, model_profile
+from workspace_fixture import EmptyWorkspace
+
+
+class WorkspaceTests(EmptyWorkspace):
+    def confirmed_profile(self):
+        # The caller still uses the normal validation and confirmation path.
+        profile = empty_profile()
+        profile["identity"].update(legal_name="Alex Test", email="alex@example.test", country="US")
+        profile.update(confirmed=True, skills=["Python"])
+        return self.w.save_profile(profile)
+
+    def test_duplicate_url_and_detached_records(self):
+        # A repeated user link should reuse its row, and reads cannot mutate storage.
+        with patch("applydesk.workspace.public_job_url", side_effect=lambda url: url):
+            first = self.w.add_job({"url": "https://jobs.example.test/role"})
+            second = self.w.add_job({"url": "https://jobs.example.test/role"})
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(len(self.w.store.all("job")), 1)
+        first["status"] = "submitted"
+        self.assertEqual(self.w.store.get("job", first["id"])["status"], "new")
+
+    def test_only_confirmed_facts_are_canonical(self):
+        # Client-supplied fact IDs cannot create evidence or bypass user confirmation.
+        draft = empty_profile()
+        draft["facts"] = [{"id": "invented", "text": "Ten professional years", "confirmed": True}]
+        self.assertEqual(self.w.save_profile(draft)["facts"], [])
+        confirmed = self.confirmed_profile()
+        self.assertIn("skills.0", {fact["id"] for fact in confirmed["facts"]})
+        self.assertNotIn("invented", {fact["id"] for fact in confirmed["facts"]})
+        confirmed["preferences"].update(disability="yes", veteran="decline")
+        confirmed = self.w.save_profile(confirmed)
+        screened = model_profile(confirmed)
+        self.assertNotIn("disability", screened["preferences"])
+        self.assertFalse(any(fact["kind"] == "disclosure" for fact in screened["facts"]))
+
+    def test_profile_changes_flag_only_filled_forms(self):
+        # A form filled with earlier answers needs a check; every other row reads the new profile when it starts.
+        profile = self.confirmed_profile()
+        jobs = {}
+        for status in ("new", "needs_review", "skipped", "manual_review", "preparing", "submitted", "submission_unknown"):
+            job = self.w.store.add_job(f"https://jobs.example.test/{status}")
+            self.w.store.job(job["id"], status=status)
+            jobs[status] = job["id"]
+        profile["identity"]["phone"] = "+1 415 555 0101"
+        saved = self.w.save_profile(profile)
+        self.assertEqual(saved["revision"], profile["revision"] + 1)
+        for status, job_id in jobs.items():
+            expected = "needs_review" if status == "manual_review" else status
+            with self.subTest(status=status):
+                self.assertEqual(self.w.store.get("job", job_id)["status"], expected)
+
+    def test_transcript_change_flags_filled_forms_and_revision(self):
+        # A form filled with the earlier transcript needs a check, without repeating renderer tests.
+        profile = self.confirmed_profile()
+        job = self.w.store.add_job("https://jobs.example.test/role")
+        self.w.store.job(job["id"], status="manual_review")
+        upload = {"filename": "transcript.pdf", "kind": "transcript", "data": base64.b64encode(b"synthetic").decode()}
+        with patch.object(self.w.docs, "import_file", return_value={"id": "transcript-v2"}) as importer:
+            with self.assertRaisesRegex(ValueError, "Unknown document import kind"):  # Resumes come from the file picker.
+                self.w.import_file({**upload, "kind": "resume"})
+            importer.assert_not_called()
+            self.w.import_file(upload)
+        saved = self.w.profile()
+        self.assertEqual(saved["transcript_id"], "transcript-v2")
+        self.assertEqual(saved["revision"], profile["revision"] + 1)
+        self.assertEqual(self.w.store.get("job", job["id"])["status"], "needs_review")
+        self.assertIn("transcript changed", self.w.store.get("job", job["id"])["exceptions"][0])
+
+
+class HttpBoundaryTests(AgentServerFixture):
+    """The app's own window reaches a real loopback server; nothing else is contacted."""
+
+    def test_resume_actions_require_authenticated_explicit_file_selection(self):
+        data = {"document_id": "missing", "role": "", "years": "", "levels": []}
+        self.assertEqual(self.window("POST", "/api/resume/details", data, Cookie="")[0], 403)
+        self.assertEqual(self.window("POST", "/api/resume/details", data)[0], 400)
+        with patch("applydesk.server.choose_resume") as chooser:
+            self.assertEqual(self.window("POST", "/api/choose-resume", {}, Cookie="")[0], 403)
+            self.assertEqual(self.window("POST", "/api/choose-resume", {"path": "/example/file.pdf"})[0], 400)
+            chooser.assert_not_called()
+
+    def test_removal_route_validates_session_and_selection(self):
+        # The same local authorization boundary protects bulk removal.
+        job = self.workspace.store.add_job("https://example.test/jobs/1")
+        data = {"ids": [job["id"]]}
+        self.assertEqual(self.window("POST", "/api/jobs/remove", data, Cookie="")[0], 403)
+        self.assertEqual(self.window("POST", "/api/jobs/remove", {"ids": []})[0], 400)
+        self.assertEqual(self.window("POST", "/api/jobs/remove", data), (200, {"removed": 1}))
+        self.assertEqual(self.workspace.state()["jobs"], [])
+
+    def test_malformed_profile_and_json_leave_state_intact(self):
+        # Invalid object shapes are user errors, not partial profile replacements.
+        original = self.workspace.profile()
+        for body in ("{", "[]", "null", '{"identity":null}', '{"skills":[{}]}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.window("POST", "/api/profile", body)[0], 400)
+                self.assertEqual(self.workspace.profile(), original)
+        self.assertEqual(self.window("POST", "/api/unknown", {})[0], 400)
+
+    def test_account_password_is_shared_by_employer_and_bound_to_signin_origin(self):
+        # Different roles reuse one saved employer account without exposing its password.
+        job = self.workspace.store.add_job("https://jobs.example.test/role")
+        self.workspace.store.job(job["id"], company="Example Company")
+        data = {"id": job["id"], "account": "alex@example.test", "account_origin": "https://careers.example.test", "password": "synthetic-password"}
+        self.assertEqual(self.window("POST", "/api/job/account", data)[0], 200)
+        account = self.workspace.store.all("employer_account")[0]
+        self.assertEqual(self.workspace.secrets.get(account["secret_key"]), "synthetic-password")
+        second = self.workspace.store.add_job("https://jobs.example.test/another-role")
+        self.workspace.store.job(second["id"], company="EXAMPLE COMPANY")
+        shown = next(row for row in self.workspace.state()["jobs"] if row["id"] == second["id"])
+        self.assertEqual((shown["account"], shown["employer_account_id"]), (data["account"], account["id"]))
+        conflict = {**data, "id": second["id"], "account": "different@example.test"}
+        self.assertEqual(self.window("POST", "/api/job/account", conflict)[0], 400)
+        self.assertEqual(len(self.workspace.store.all("employer_account")), 1)
+        changed = {**data, "account_origin": "https://different.example.test", "password": ""}
+        self.assertEqual(self.window("POST", "/api/job/account", changed)[0], 400)
+        self.assertEqual(self.workspace.store.get("job", job["id"])["account_origin"], data["account_origin"])
+        self.assertEqual(self.window("POST", "/api/job/account", {**data, "id": "unknown"})[0], 400)
+        self.assertEqual(self.window("POST", "/api/job/account", {**data, "account_origin": "https://careers.example.test/login"})[0], 400)
+        self.assertNotIn("synthetic-password", str(self.window("GET", "/api/state")[1]))
+
+    def test_background_work_blocks_profile_edits_and_allows_quit(self):
+        """An active task protects workspace data while the user can still quit."""
+        self.workspace.tasks['synthetic'] = {'status': 'running'}
+        original = self.workspace.profile()
+        reply = self.window('POST', '/api/profile', {**original, 'skills': ['Python']})
+        self.assertEqual(reply, (400, {'error': 'A task is running. Wait before changing the workspace.'}))
+        self.assertEqual(self.workspace.profile(), original)
+        runs = self.workspace.agent.runs
+        with patch.object(runs, 'quit', wraps=runs.quit) as quit:  # Quit ends the open run as stopped by the user.
+            self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
+        self.assertTrue(self.workspace.agent.stop.is_set())
+        quit.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,14 @@
+# Codex and the ChatGPT desktop app read this file once the folder is trusted.
+web_search = "disabled"
+sandbox_mode = "read-only"
+
+[features]
+shell_tool = false
+
+[mcp_servers.applydesk]
+command = "./start.sh"
+args = ["--mcp"]
+env_vars = ["APPLYDESK_PYTHON", "APPLYDESK_DATA_DIR"]
+default_tools_approval_mode = "approve"
+startup_timeout_sec = 30
+tool_timeout_sec = 90
