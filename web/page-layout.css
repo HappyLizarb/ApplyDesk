@@ -8,9 +8,6 @@ main[data-view=profile] .panel-heading{margin-bottom:14px}
 main[data-view=profile] .form-grid{gap:14px 20px}
 main[data-view=profile] .form-footer{margin-top:26px;padding:10px 0}
 #profile-form p.muted{margin:0}
-/* The note under Willing to relocate stays out of the row's height, so the fields beside it keep their line. */
-.relocation-field{position:relative;min-width:0}
-.relocation-field .field-help{position:absolute;top:100%;left:0;margin:2px 0 0;white-space:nowrap}
 /* Disciplinary action and veteran status, each with its follow-up, are the last row of the disclosures at every width. */
 .form-grid.three>.discipline-fields{grid-column-start:1}
 /* On a wide window the short facts of Personal details share rows: twelve narrow tracks, and a field spans as many as it needs.

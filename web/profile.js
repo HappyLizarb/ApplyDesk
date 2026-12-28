@@ -24,7 +24,6 @@ const confirmationTag='<span class="badge" data-profile-confirmation>Draft</span
 const yesNo=[['unknown','Not answered'],['yes','Yes'],['no','No']];
 const disclosures=[...yesNo,['decline','Prefer not to disclose']];
 const disciplinaryKinds=[['','Not specified'],['academic','Academic'],['workplace','Workplace'],['both','Both']];
-const pronounChoices=['She/her','He/him','They/them'];
 const usStates=['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'District of Columbia', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming'];
 let draft=null;
 
@@ -53,8 +52,7 @@ function informationMarkup(preferences,identity) {
       <div data-license-state ${licensed?'':'hidden'}>${field('drivers_license_state','State of issue',state,[['','Select state'],...states])}</div>
     </div>
     ${salaryFields(preferences)}
-    <div class="relocation-field">${field('willing_to_relocate','Willing to relocate',preferences.willing_to_relocate||'unknown',yesNo)}
-      <small class="field-help" data-relocation-help ${preferences.willing_to_relocate==='yes'?'':'hidden'}>Your agent also answers Yes to needing relocation assistance.</small></div>
+    ${field('willing_to_relocate','Willing to relocate',preferences.willing_to_relocate||'unknown',yesNo)}
     </div></section>`;
 }
 
@@ -63,8 +61,7 @@ function disclosuresMarkup(preferences) {
   return `<section class="profile-detail-list"><div class="panel-heading"><div><h3>Optional disclosures</h3></div></div>
     <div class="form-grid three">${field('disability','Disability',preferences.disability,disclosures)}
     ${field('hispanic','Hispanic / Latino',preferences.hispanic||'unknown',disclosures)}${raceFields(preferences)}${field('gender','Gender',preferences.gender||'')}
-    <label for="profile-pronouns">Pronouns<input id="profile-pronouns" name="pronouns" type="text" list="pronoun-choices" value="${h(preferences.pronouns||'')}" maxlength="200" autocomplete="off"></label>
-    <datalist id="pronoun-choices">${pronounChoices.map(choice=>`<option value="${choice}"></option>`).join('')}</datalist>
+    <label for="profile-pronouns">Pronouns<input id="profile-pronouns" name="pronouns" type="text" value="${h(preferences.pronouns||'')}" maxlength="200" autocomplete="off"></label>
     <div class="veteran-fields discipline-fields">${field('disciplinary_action','Disciplinary action',preferences.disciplinary_action||'unknown',yesNo)}
       <div data-disciplinary-kind ${preferences.disciplinary_action==='yes'?'':'hidden'}>${field('disciplinary_kind','Academic or workplace',preferences.disciplinary_kind||'',disciplinaryKinds)}</div>
     </div>
@@ -176,13 +173,12 @@ function updateProfileBadges(form,confirmed) {
 // Capture changes once and update the visible controls without replacing focused fields.
 function captureProfileEdit(event,form) {
   if(event.target.name==='veteran_service')updateVeteranFollowUp(form,event.target.value);
-  // The state of issue shows for a Yes while the address is in the US, and the relocation note for a Yes.
+  // Ask for the state of issue only for a licensed driver with a US address.
   if(['drivers_license','identity.country'].includes(event.target.name)){
     const followUp=form.querySelector('[data-license-state]');
     followUp.hidden=!(form.elements.namedItem('drivers_license').value==='yes'&&form.elements.namedItem('identity.country').value==='US');
     if(followUp.hidden)form.elements.namedItem('drivers_license_state').value='';
   }
-  if(event.target.name==='willing_to_relocate')form.querySelector('[data-relocation-help]').hidden=event.target.value!=='yes';
   // A Yes opens the follow-up beside it; any other answer closes it and drops its choice.
   if(event.target.name==='disciplinary_action'){
     const followUp=form.querySelector('[data-disciplinary-kind]');

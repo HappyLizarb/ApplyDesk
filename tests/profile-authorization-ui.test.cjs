@@ -191,7 +191,7 @@ async function veteranChecks(page,fixture) {
     }
     await screenshot(page.locator('.veteran-fields:not(.discipline-fields)').locator('..'),`veteran-${width}.png`);
   }
-  // The state of a license is asked only for a Yes while the address is in the US, and a Yes to relocating shows its note.
+  // The state of a license is asked only for a Yes while the address is in the US.
   const license=page.locator('[name=drivers_license]'),state=page.locator('[name=drivers_license_state]'),country=page.locator('[name="identity.country"]');
   await country.selectOption('CA');
   await license.selectOption('yes');
@@ -203,10 +203,8 @@ async function veteranChecks(page,fixture) {
   assert.deepEqual([await state.isVisible(),await state.inputValue()],[false,'']);
   await country.selectOption('US');
   await state.selectOption('California');
-  const note=page.locator('[data-relocation-help]');
-  assert.equal(await note.isVisible(),false);
   await page.locator('[name=willing_to_relocate]').selectOption('yes');
-  assert.equal(await note.isVisible(),true);
+  assert.equal(await page.getByText(/needing relocation assistance/i).count(),0);
   // A Yes to disciplinary action opens its follow-up beside it; any other answer closes it and drops the choice.
   const action=page.locator('[name=disciplinary_action]'),kind=page.locator('[name=disciplinary_kind]');
   assert.equal(await kind.isVisible(),false);
@@ -232,6 +230,18 @@ async function veteranChecks(page,fixture) {
   await service.selectOption('no');
   await service.selectOption('unknown');
   assert.equal(await protectedStatus.inputValue(),'decline');
+}
+
+// Pronouns are optional plain text, including punctuation that must survive HTML rendering.
+async function pronounChecks(page) {
+  const input=page.getByRole('textbox',{name:'Pronouns',exact:true});
+  const value='xe/xem & "they" <any>';
+  assert.equal(await input.getAttribute('list'),null);
+  await input.fill(value);
+  await page.locator('#profile-form [type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await page.reload();
+  assert.equal(await input.inputValue(),value);
 }
 
 // Ethnicity opens only for a chosen race, lists that race's origins and is saved beside it.
@@ -281,5 +291,5 @@ browserTest('Authorization disclosures, profile changes, saving and responsive d
     assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Draft'));
     await confirmationChecks(page);await statusChecks(page,fixture);await clearanceChecks(page,fixture);await nationalChecks(page);
     await clearingChecks(page);await visualChecks(page);await veteranChecks(page,fixture);
-    await raceChecks(page,fixture);
+    await raceChecks(page,fixture);await pronounChecks(page);
   });
