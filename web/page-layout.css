@@ -1,21 +1,67 @@
-/* Reading widths and section cards keep long forms grouped without boxing every row. */
-main:not([data-view=applications])>*{max-width:1120px;margin-inline:auto}
+/* Profile and Accounts fill the window and start on the same left edge as Applications. Sections lie flat on the page, grouped by headings, space and hairlines. */
+main:not([data-view=applications]){padding-inline:20px}
 main:not([data-view=applications])>.page-head{margin-bottom:24px}
+/* The Profile page is long, so its rows and sections sit close together. */
+main[data-view=profile]>.page-head{margin-bottom:14px}
+main[data-view=profile] .panel+.panel{margin-top:28px;padding-top:26px}
+main[data-view=profile] .panel-heading{margin-bottom:14px}
+main[data-view=profile] .form-grid{gap:14px 20px}
+main[data-view=profile] .form-footer{margin-top:26px;padding:10px 0}
+#profile-form p.muted{margin:0}
+/* The note under Willing to relocate stays out of the row's height, so the fields beside it keep their line. */
+.relocation-field{position:relative;min-width:0}
+.relocation-field .field-help{position:absolute;top:100%;left:0;margin:2px 0 0;white-space:nowrap}
+/* Disciplinary action and veteran status, each with its follow-up, are the last row of the disclosures at every width. */
+.form-grid.three>.discipline-fields{grid-column-start:1}
+/* On a wide window the short facts of Personal details share rows: twelve narrow tracks, and a field spans as many as it needs.
+   An address is one row, and the disclosures are two. */
+@media(min-width:1300px){
+  main[data-view=profile] .form-grid.three{grid-template-columns:repeat(12,minmax(0,1fr))}
+  main[data-view=profile] .form-grid.three>*{grid-column:span 2}
+  main[data-view=profile] .form-grid.three>:is([for=profile-identity-street_address],.veteran-fields,.follow-up-fields,.race-fields,.salary-fields){grid-column:span 4}
+  /* An answer that hides its follow-up leaves one field, as wide as its neighbours. */
+  main[data-view=profile] .form-grid.three>:is(.veteran-fields,.follow-up-fields):has(>[hidden]){grid-column:span 2}
+  main[data-view=profile] .form-grid.three>.discipline-fields{grid-column:1/span 4}
+  main[data-view=profile] .form-grid.three>.discipline-fields:has(>[hidden]){grid-column:1/span 2}
+  /* Names, email and phone keep a third of the row each until the window is wider still. */
+  main[data-view=profile] .form-grid.three:has(>.email-field)>*{grid-column:span 4}
+}
+@media(min-width:1500px){
+  main[data-view=profile] .form-grid.three:has(>.email-field)>*{grid-column:span 2}
+  /* The calling code keeps just the width of its label, so the number beside it stays whole. */
+  main[data-view=profile] .phone-fields{grid-template-columns:76px minmax(0,1fr);gap:10px}
+}
 main:not([data-view=applications]) .page-head h1{font-size:27px;letter-spacing:-.7px}
+/* The save bar ends the Profile page, so it rests on the window's edge there too. */
+main[data-view=profile]{padding-bottom:0}
 .panel-heading h2{margin:0;line-height:1.4}
 main button:not(.quiet):not(.doc-link):not(.job-title):not(.row-remove){border-radius:4px}
 main .panel-heading>button:not(.primary){border-color:var(--border)}
 main .panel-heading>button:hover{border-color:var(--accent)}
-.form-grid>label,.form-grid>fieldset{min-width:0}
-.form-grid input,.form-grid select{min-height:42px}
-.form-grid textarea{min-height:108px}
+.form-grid>label{min-width:0}
 @media(max-width:720px){
   main:not([data-view=applications])>.page-head{margin-bottom:20px}
   .panel-heading h2{font-size:17px}
-  .form-footer{bottom:12px}
 }
+/* A Profile field rests on one line instead of sitting in a box; dialogs and the search box keep their boxed controls. */
+main[data-view=profile] :is(.form-grid :is(input,select,textarea),.entry-coursework textarea,.school-transcript select){border-width:0 0 1px;border-color:color-mix(in srgb,var(--muted) 40%,var(--border));border-radius:0;background:transparent}
+main[data-view=profile] :is(.form-grid :is(input,select,textarea),.entry-coursework textarea,.school-transcript select):hover{border-color:var(--muted);background:transparent}
+main[data-view=profile] :is(.form-grid :is(input,select,textarea),.entry-coursework textarea,.school-transcript select):focus{border-color:var(--accent);background:transparent}
+main[data-view=profile] .form-grid :is(input,select,textarea){min-height:32px;margin-top:2px;padding:5px 2px 6px}
+/* Chrome insets the text of a select by itself, so only typed fields get the small inset. */
+main[data-view=profile] .form-grid select{padding-left:0}
+/* Supporting browsers end a text box right under its last line, so the text sits on the line. */
+@supports(field-sizing:content){main[data-view=profile] :is(.form-grid,.entry-coursework) textarea{field-sizing:content}}
+/* Inside a section, small quiet headings name its parts; a sub-section also keeps one hairline above it. */
+.group-title,.profile-detail-list .panel-heading h3,.profile-languages legend{margin:0;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.group-title{margin-bottom:8px}
+.profile-group+.profile-group{margin-top:18px}
+.profile-detail-list{margin-top:18px;padding-top:16px;border-top:1px solid var(--border)}
+main[data-view=profile] .profile-detail-list>.panel-heading{margin-bottom:8px}
+/* Without a card behind it, the grey Draft chip needs an outline to stay a chip. */
+[data-profile-confirmation]:not(.ready){border-color:var(--border)}
 /* Editable timeline rows preserve profile hierarchy without enclosing each field. */
-.profile-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;padding:24px 0;border-bottom:1px solid var(--border)}
+.profile-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;padding:16px 0;border-bottom:1px solid var(--border)}
 .profile-entry:first-child{padding-top:0}
 .profile-entry:last-child{padding-bottom:0;border-bottom:0}
 .entry-body{min-width:0}
@@ -35,13 +81,14 @@ main .panel-heading>button:hover{border-color:var(--accent)}
 .entry-dates input,.entry-location input,.entry-duration{font-size:12px;color:var(--muted)}
 .entry-duration{padding:4px 0;white-space:nowrap}
 .entry-duration:empty{display:none}
-.entry-location{width:100%}
-.entry-description,.entry-coursework{margin-top:8px}
+/* The place follows the dates on their line and takes the rest of it; on a narrow page it wraps below them. */
+.entry-location{flex:1 1 12ch;min-width:min(12ch,100%)}
+.entry-description,.entry-coursework{margin-top:4px}
 .entry-description textarea{line-height:1.6;min-height:0;resize:vertical}
 .entry-education-meta>div{min-width:0;max-width:100%;flex:0 1 auto}
 .entry-degree{width:220px}.entry-field{width:360px}.entry-gpa,.entry-gpa-scale{width:70px}
 .entry-education-meta input{font-size:14px}
-.entry-coursework textarea{min-height:0;padding:8px 10px;background:var(--input);border-color:var(--border)}
+.entry-coursework textarea{min-height:0;padding:4px 6px 6px}
 .profile-entry .education-date{flex:0 1 auto;max-width:100%}
 .profile-entry .date-fields{display:flex;align-items:center;gap:3px;color:var(--muted)}
 .profile-entry .date-fields select,.profile-entry .date-fields input{width:auto;margin:0;padding:4px 1px;border:1px solid transparent;background:transparent;font-size:12px;color:var(--muted)}
@@ -55,10 +102,31 @@ main .panel-heading>button:hover{border-color:var(--accent)}
   .entry-company input,.entry-job-type input{field-sizing:content;min-width:10ch;max-width:min(42ch,100%)}
   .entry-date input{field-sizing:content;min-width:2ch;max-width:100%}
 }
-.profile-languages{position:relative;min-width:0;border:0;margin:26px 0 0;padding:0}
-.profile-languages legend{font-size:14px;font-weight:600;padding:0 0 12px}
-.language-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 0;border-bottom:1px solid var(--border)}
-.language-row:last-child{border-bottom:0;padding-bottom:0}
+/* A school owns a single file. The inset list keeps degree actions close to their fields. */
+.profile-entry.school{display:block;min-width:0}
+.school-heading,.degree-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px}
+.school-heading{align-items:center}
+.school-degrees{margin:8px 0 0 5px;padding-left:15px;border-left:2px solid var(--border)}
+.degree-row+.degree-row{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.school-degrees .profile-add{margin:8px 0 0 5px}
+.school .school-transcript{margin:10px 0 0 5px;padding:0;border:0}
+.school-transcript .panel-heading{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin:0 0 4px}
+.school-transcript .profile-add{margin:0}
+.school-transcript p{margin:0}
+.school-transcript select{width:auto;max-width:100%;margin:6px 0 0;padding:5px 2px 5px 0;font-size:12px}
+.school-transcript [data-undo-link]{padding:2px 4px;color:var(--accent);font-size:12px}
+@media(max-width:720px){
+  .school-heading,.degree-row{grid-template-columns:minmax(0,1fr);gap:2px}
+  .school-degrees{padding-left:10px;margin-left:0}
+  .school .school-transcript{margin-left:0}
+  .school-transcript .file-head{gap:8px}
+  .school-transcript .file-head button{padding-left:0}
+}
+.profile-languages{position:relative;min-width:0;border:0;margin:18px 0 0;padding:0}
+.profile-languages legend{padding:0 0 8px}
+.language-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 0;border-bottom:1px solid var(--border)}
+.profile-languages legend+.language-row{padding-top:0}
+.language-row:has(+.profile-add){border-bottom:0;padding-bottom:0}
 .language-row input,.language-row select{min-width:0;margin:0;padding:6px 5px;border:1px solid transparent;background:transparent}
 .language-row>span{color:var(--muted);flex:none}
 .language-row input{width:140px;max-width:100%;flex:0 1 140px}
@@ -69,13 +137,13 @@ main .panel-heading>button:hover{border-color:var(--accent)}
   .language-row select{field-sizing:content;width:auto;flex-basis:auto}
 }
 @media(max-width:720px){
-  .profile-entry{grid-template-columns:minmax(0,1fr);gap:10px;padding:20px 0}
+  .profile-entry{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 0}
   .entry-remove{justify-self:end;margin:0}
   .entry-title input{font-size:17px}
 }
 
 /* Compact lists use inline facts and row dividers instead of repeated form boxes. */
-.profile-list-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:12px 0;border-bottom:1px solid var(--border)}
+.profile-list-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:8px 0;border-bottom:1px solid var(--border)}
 .profile-list-row:first-child{padding-top:0}
 .profile-list-row:last-child{padding-bottom:0;border-bottom:0}
 .profile-list-row>span{color:var(--muted);flex:none}
@@ -85,7 +153,7 @@ main .panel-heading>button:hover{border-color:var(--accent)}
 .profile-list-row input:not([type=checkbox]),.profile-list-row select{min-width:0;max-width:100%;margin:0;padding:5px 4px;border:1px solid transparent;background:transparent;border-radius:4px}
 .profile-list-row .list-secondary select{width:auto;max-width:100%}
 .profile-list-row .list-secondary input{width:auto;min-width:2ch;max-width:100%}
-.profile-list-row .row-remove,.profile-list-row .list-remove{flex:none;margin:0 0 0 auto;padding:5px 0;font-size:11px}
+.profile-list-row .list-remove{flex:none;margin:0 0 0 auto;padding:5px 0;font-size:11px}
 @supports(field-sizing:content){
   .profile-list-row .list-primary{flex-basis:auto}
   .profile-list-row .list-primary input{field-sizing:content;width:auto;min-width:10ch;max-width:min(42ch,100%)}
@@ -98,36 +166,32 @@ main .panel-heading>button:hover{border-color:var(--accent)}
 
 @media(max-width:650px){.website-list-row>span{display:none}}
 
-/* The email connection sits beside the field's label, so the input keeps its full width. */
+/* The email connection sits beside the field's label, so the input keeps its full width. It is as tall as the label's line, so it stays clear of the field. */
 .email-field{position:relative}
-.email-field [data-mailbox]{position:absolute;top:0;right:0;padding:0;font-size:11px;color:var(--accent)}
-
-.profile-detail-list{margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}
-.profile-detail-list .panel-heading :is(h3,h4){margin:0;font-size:14px;font-weight:600}
+.email-field [data-mailbox]{position:absolute;top:0;right:0;padding:0;border:0;font-size:11px;line-height:18px;color:var(--accent)}
 
 /* Each resume is one block: its file on the first line, the jobs it is for on the second. */
-.resume-row{padding:14px 0;border-bottom:1px solid var(--border)}
-.resume-row:first-of-type,.panel-heading+.resume-row{padding-top:0}
+.resume-row{padding:10px 0;border-bottom:1px solid var(--border)}
+.panel-heading+.resume-row{padding-top:0}
 .resume-row:has(+.profile-add){padding-bottom:0;border-bottom:0}
 .file-head{display:flex;align-items:center;gap:8px;min-width:0}
 .file-head .icon{flex:none;color:var(--accent)}
 .file-head strong{flex:1;min-width:0;font-size:13px;font-weight:550;overflow-wrap:anywhere}
 .file-head button{flex:none;padding:5px 0 5px 10px;font-size:11px}
-[data-files] h4{margin:22px 0 8px;font-size:13px;font-weight:600}
 .profile-list-row.resume-details{padding:4px 0 0;border:0}
 .resume-details .list-primary{margin-left:-4px}
 .resume-details .list-primary input::placeholder{color:var(--muted);opacity:1}
 .resume-details .role-levels{flex:0 1 auto;width:max-content;min-width:min(180px,100%);max-width:min(720px,100%)}
 .resume-details .level-picker{width:100%;margin:0}
-.resume-details .level-picker summary{min-height:32px;padding:5px 8px}
+.resume-details .level-picker summary{min-height:32px;padding:5px 2px}
 .resume-details .level-menu{width:min(280px,100%)}
 .resume-details .level-picker summary>span:last-child{flex:none}
 .resume-details .level-menu .check-label{align-items:center;gap:9px}
 .resume-details .level-menu input[type=checkbox]{margin:0;padding:0;flex:0 0 15px}
 
 /* Small bottom actions keep each list open for another entry. */
-.profile-add{display:block;margin-top:14px;padding:4px 0;font-size:12px;color:var(--accent);border:0;background:transparent}
-.profile-add:hover,.authorization-status:hover{text-decoration:underline;background:transparent}
+.profile-add{display:block;margin-top:6px;padding:4px 0;font-size:12px;color:var(--accent);border:0;background:transparent}
+.profile-add:hover,.authorization-status:hover,.email-field [data-mailbox]:hover{text-decoration:underline;background:transparent}
 .entry-gpa-pair{display:flex;align-items:center;gap:4px}
 .entry-gpa-pair>div{min-width:0;max-width:100%}
 .entry-gpa-pair>span{color:var(--muted)}
@@ -136,22 +200,38 @@ main .panel-heading>button:hover{border-color:var(--accent)}
 .authorization-status{padding:4px;font-size:12px;color:var(--accent)}
 .authorization-dialog{width:min(520px,calc(100vw - 32px))}
 .authorization-details{display:grid;gap:16px}
-.authorization-details p{margin:0}
+[data-clearance-entry]{display:grid;gap:3px;font-size:13px;font-weight:550}
+[data-clearance-entry] button{justify-self:start;max-width:100%;padding:3px 0;text-align:left;white-space:normal}
 .clearance-options{display:grid;gap:10px}
 
-/* One small button stays in the same corner area whether the sidebar is open or hidden. */
-#toggle-sidebar{position:fixed;top:14px;left:calc(var(--sidebar-width) - 48px);z-index:6;padding:7px;border-radius:4px;color:var(--muted)}
-#toggle-sidebar:hover{color:var(--text)}
+/* Two small buttons stay in the same corner area whether the sidebar is open or hidden. */
+#toggle-sidebar,#toggle-theme{position:fixed;top:14px;z-index:6;padding:7px;border-radius:4px;color:var(--muted)}
+/* Without the sidebar they sit beside the page heading and scroll away with it, so the fields below keep the page's left edge. */
+#toggle-sidebar[aria-expanded=false],#toggle-sidebar[aria-expanded=false]+#toggle-theme{position:absolute}
+#toggle-sidebar:hover,#toggle-theme:hover{color:var(--text)}
+#toggle-sidebar{left:calc(var(--sidebar-width) - 48px)}
 #toggle-sidebar[aria-expanded=false]{left:14px}
+#toggle-theme{left:14px}
+#toggle-sidebar[aria-expanded=false]+#toggle-theme{left:52px}
+/* The theme button shows the moon on a light page and the sun on a dark one, chosen by the same selectors as the colour tokens. */
+#toggle-theme .sun{display:none}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme=light]) #toggle-theme .sun{display:block}
+  :root:not([data-theme=light]) #toggle-theme .moon{display:none}
+}
+:root[data-theme=dark] #toggle-theme .sun{display:block}
+:root[data-theme=dark] #toggle-theme .moon{display:none}
 .shell:has(>.sidebar[hidden])>main{margin-left:0;width:100%}
-.shell:has(>.sidebar[hidden])>main:not([data-view=applications]){padding-left:62px}
-.shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:62px}
+/* Only the heading moves aside for the two buttons, to the same place on every page. */
+.shell:has(>.sidebar[hidden])>main:not([data-view=applications])>.page-head{margin-left:80px}
+.shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:100px}
 @media(max-width:720px){
-  #toggle-sidebar,#toggle-sidebar[aria-expanded=false]{position:absolute;left:10px;top:16px}
-  .sidebar{padding-left:54px}
-  .shell:has(>.sidebar[hidden])>main:not([data-view=applications]){padding-left:16px}
-  .shell:has(>.sidebar[hidden])>main:not([data-view=applications])>.page-head{margin-left:42px}
-  .shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:58px}
+  #toggle-sidebar,#toggle-theme{position:absolute;top:16px}
+  #toggle-sidebar,#toggle-sidebar[aria-expanded=false]{left:10px}
+  #toggle-theme,#toggle-sidebar[aria-expanded=false]+#toggle-theme{left:48px}
+  .sidebar{padding-left:92px}
+  .shell:has(>.sidebar[hidden])>main:not([data-view=applications])>.page-head{margin-left:76px}
+  .shell:has(>.sidebar[hidden])>main[data-view=applications]>.page-head{margin-left:96px}
 }
 
 /* Employer accounts read as one line per employer, with its password beside it. */
@@ -160,6 +240,9 @@ main .panel-heading>button:hover{border-color:var(--accent)}
 .account-row:last-child{padding-bottom:0;border-bottom:0}
 .account-identity{min-width:0;overflow-wrap:anywhere}
 .account-identity h3{margin:0 0 3px}
+/* The company name links to the employer's site and still reads as a heading. */
+.account-identity h3 a{color:inherit}
+.account-identity h3 a:hover{color:var(--accent)}
 .account-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
 .account-actions button{padding:5px 8px;font-size:12px;color:var(--accent)}
 .account-password{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere;user-select:all;margin-right:6px}

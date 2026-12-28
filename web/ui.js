@@ -9,7 +9,6 @@ export const optionTags = (choices, selected) => choices.map(choice => {
 }).join('');
 // Shared symbols keep navigation and table controls visually consistent without a library.
 export const icon = name => `<svg class="icon" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
-export const labels = {draft:'Draft',new:'Not started',preparing:'Preparing',needs_review:'Needs input',documents_changed:'Document changed',ready:'Ready to review',manual_review:'In browser',submitting:'Submitting',submission_unknown:'Check submission',submitted:'Submitted',skipped:'Skipped'};
 // Only completed refreshes supersede older requests; a pending poll cannot hide useful state.
 let refreshStarted=0,refreshApplied=0;
 
@@ -26,12 +25,9 @@ export async function api(path, data) {
 export async function refresh() {
   const request=++refreshStarted,next=await api('state');
   if(request<refreshApplied)return state.data;
-  if(!next||typeof next!=='object'||Array.isArray(next)||!Array.isArray(next.jobs)||
-    !next.profile||typeof next.profile!=='object'||Array.isArray(next.profile)||
-    typeof next.profile.confirmed!=='boolean'||!Number.isSafeInteger(next.profile.revision??0)||
-    (next.profile.revision??0)<0)throw new Error('The workspace returned an invalid state. Your current view has been kept.');
   const previous=JSON.stringify(state.data),currentProfile=state.data?.profile;
-  if((currentProfile?.revision??0)>(next.profile.revision??0))next.profile=currentProfile;
+  // A poll that began before a save must not put the earlier profile back.
+  if((currentProfile?.revision??0)>next.profile.revision)next.profile=currentProfile;
   state.data=next;refreshApplied=request;
   document.querySelector('#job-count').textContent = state.data.jobs.length;
   document.querySelector('#profile-indicator').classList.toggle('confirmed',state.data.profile.confirmed);
@@ -54,18 +50,6 @@ export async function copyRequest(text) {
     await navigator.clipboard.writeText(text);
     toast('Copied. Paste it into your agent.');
   } catch(error) {toast(error.message,true);}
-}
-
-// Long-running browser and model calls expose one task that can be observed safely.
-export async function task(path,data) {
-  const {task:id} = await api(path,data);
-  while (true) {
-    await new Promise(resolve=>setTimeout(resolve,700));
-    await refresh();
-    const current = state.data.tasks.find(item=>item.id===id);
-    if (current?.status === 'error') throw new Error(current.message);
-    if (current?.status === 'done') return current.result;
-  }
 }
 
 // Disable controls during async actions without replacing dropdown options or values.
@@ -108,20 +92,19 @@ export function modal(title, body, footer='', className='') {
   return dialog;
 }
 
-// File bytes stay on this Mac until the user explicitly starts an agent task.
-export async function upload(file,kind) {
+// Wait for the local import to finish so the profile can display the saved file.
+export async function upload(file,kind,details={}) {
   if (!file || file.size>20*1024*1024) throw new Error('Choose a DOCX or PDF file smaller than 20 MB.');
   const data=await new Promise((resolve,reject)=>{
     const reader=new FileReader(); reader.onerror=reject;
     reader.onload=()=>resolve(reader.result.split(',')[1]); reader.readAsDataURL(file);
   });
-  return task('import',{filename:file.name,kind,data});
-}
-
-// One small status strip summarizes currently running work.
-export function taskStrip() {
-  const current=state.data?.tasks.find(item=>item.status==='running');
-  if(!current)return '';
-  const preparing=state.data.jobs.find(job=>job.status==='preparing');
-  return `<div class="task-strip" role="status"><span class="spinner"></span>${h(preparing?.progress||'Agent task in progress…')}</div>`;
+  const {task:id}=await api('import',{...details,filename:file.name,kind,data});
+  while(true){
+    await new Promise(resolve=>setTimeout(resolve,700));
+    const {tasks}=await refresh();
+    const current=tasks.find(item=>item.id===id);
+    if(current?.status==='error')throw new Error(current.message);
+    if(current?.status==='done')return current.result;
+  }
 }

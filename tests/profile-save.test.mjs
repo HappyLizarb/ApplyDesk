@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test,beforeEach,afterEach} from 'node:test';
-import {state,toast,refresh} from '../web/ui.js';
+import {state,toast,refresh,upload} from '../web/ui.js';
 
 let renderProfile,root,form,calls,server,respond,load=0;
 const originalFormData=globalThis.FormData;
@@ -35,7 +35,7 @@ class FormValues {
 function profileForm(profile) {
   const fields=new Map(),rows={};
   for(const [key,value] of Object.entries(profile.identity))if(key!=='given_name')fields.set('identity.'+key,control(value));
-  for(const section of ['education','experiences','projects','languages','industries','websites','authorizations']){
+  for(const section of ['education','experiences','languages','websites','authorizations']){
     rows[section]=(profile[section]||[]).map((record,index)=>{
       for(const [key,value] of Object.entries(record))fields.set(`${section}.${index}.${key}`,control(value));
       const duration=control();
@@ -45,24 +45,23 @@ function profileForm(profile) {
   }
   for(const [name,value] of Object.entries({skills:profile.skills.join(', '),disability:profile.preferences.disability,
     relative_companies:profile.preferences.relative_companies,disciplinary_action:profile.preferences.disciplinary_action,
-    veteran:profile.preferences.veteran,veteran_service:profile.preferences.veteran_service,gender:profile.preferences.gender,confirmed:'on'}))fields.set(name,control(value));
+    veteran:profile.preferences.veteran,veteran_service:profile.preferences.veteran_service,gender:profile.preferences.gender,
+    minimum_salary:profile.preferences.minimum_salary||'',minimum_salary_currency:profile.preferences.minimum_salary_currency||'USD',confirmed:'on'}))fields.set(name,control(value));
   fields.get('confirmed').checked=profile.confirmed;
   fields.get('experiences.0.start').value='Jun 2025';fields.get('experiences.0.end').value='Aug 2025';
   const submit={...control(),tagName:'BUTTON',textContent:'Save profile'},tags=control();
   const files={...control(),querySelector:()=>({...control(),dataset:{}}),querySelectorAll:()=>[]};
-  const picker={open:false,contains:()=>false,querySelector:()=>control()};
-  return {fields,rows,levels:profile.preferences.levels,handlers:{},isConnected:true,
+  return {fields,handlers:{},isConnected:true,
     elements:{namedItem:name=>fields.get(name),confirmed:fields.get('confirmed')},
     addEventListener(type,handler){(this.handlers[type]??=[]).push(handler);},
     emit(type,event){this.handlers[type]?.forEach(handler=>handler(event));},
-    querySelector:selector=>selector==='[type=submit]'?submit:selector==='.level-picker'?picker:selector.startsWith('[data-files')?files:tags,
-    querySelectorAll:selector=>selector.startsWith('[data-row=')?rows[selector.slice(11,-2)]||[]:
-      selector==='[name=levels]:checked'?profile.preferences.levels.map(value=>({value})):[]};
+    querySelector:selector=>selector==='[type=submit]'?submit:selector.startsWith('[data-files')?files:tags,
+    querySelectorAll:selector=>selector.startsWith('[data-row=')?rows[selector.slice(11,-2)]||[]:[]};
 }
 
 // Each test loads an independent draft module while retaining the real shared API functions.
 beforeEach(async()=>{
-  state.data={profile:sampleProfile(),profile_schema:15,jobs:[]};state.view='profile';
+  state.data={profile:sampleProfile(),jobs:[]};state.view='profile';
   server=structuredClone(state.data);calls=[];form=profileForm(state.data.profile);
   const elements=Object.fromEntries(['#job-count','#profile-indicator','#toast'].map(id=>[id,control()]));
   globalThis.window={addEventListener(){},dispatchEvent(){}};
@@ -75,8 +74,6 @@ beforeEach(async()=>{
     return {ok:true,data:structuredClone(path==='/api/state'?server:server.profile)};
   };
   globalThis.fetch=async(path,options={})=>{
-    // The transcript's name is looked up separately from the profile requests checked here.
-    if(path.startsWith('/api/document?'))return {ok:true,json:async()=>({source_path:'transcript/original.pdf',filename:'Transcript.pdf'})};
     const payload=options.body?JSON.parse(options.body):undefined;calls.push({path,payload});
     const result=await respond(path,payload);
     return {ok:result.ok,json:async()=>result.data};
@@ -97,7 +94,7 @@ test('save preserves new profile fields, canonical months, and hidden identity f
   for(const section of ['experiences','projects','languages','skills','authorizations'])assert.deepEqual(saved[section],original[section]);
   assert.equal(saved.identity.given_name,'Preserved hidden name');
   assert.equal(saved.identity.postal_code,'00501');
-  assert.match(root.innerHTML,/Postal code · optional/);
+  assert.match(root.innerHTML,/>Postal code<input /);
   assert.match(root.innerHTML,/name="identity.postal_code" type="text" value="00501"/);
   assert.equal(saved.transcript_id,'transcript');
   assert.equal(saved.confirmed,true);
@@ -110,6 +107,51 @@ test('save preserves new profile fields, canonical months, and hidden identity f
   assert.doesNotMatch(root.innerHTML,/>Projects<|name="projects\./);
   assert.ok(root.innerHTML.indexOf('name="skills"')<root.innerHTML.indexOf('name="languages.0.name"'));
   assert.match(root.innerHTML,/name="languages\.0\.proficiency"><option value="">Select proficiency/);
+});
+
+// A save rebuilds the preferences from the controls on the page, so regrouping may not drop or repeat one.
+test('personal details holds contact, address and disclosures before websites and resumes',()=>{
+  const names=(prefix,keys)=>keys.map(key=>`name="${prefix}${key}"`);
+  const order=['<h2>Personal details</h2>','<h3 class="group-title">Contact</h3>',
+    ...names('identity.',['legal_name','family_name','preferred_name','email','phone_country_code','phone','phone_type']),
+    '<h3 class="group-title">Address</h3>',...names('identity.',['street_address','city','region','postal_code','country']),
+    '<h3>Optional information</h3>',...names('',['age_18_or_older','drivers_license','drivers_license_state','minimum_salary_currency','minimum_salary','willing_to_relocate']),'<h3>Optional disclosures</h3>',...names('',['disability','hispanic','race','ethnicity','gender','pronouns','disciplinary_action','disciplinary_kind','veteran_service','veteran']),
+    '<h3>Websites</h3>','data-files="resumes"','<h2>Education</h2>','<h2>Professional experience</h2>','<h2>Work authorization</h2>',
+    '<h2>Skills and preferences</h2>','name="skills"','<legend>Languages</legend>','<h3>Relatives’ company affiliations</h3>',
+    '<h3>Company referrals</h3>','<h3>Writing style · optional</h3>','class="form-footer"'];
+  const html=root.innerHTML,count=text=>html.split(text).length-1,positions=order.map(text=>html.indexOf(text));
+  assert.deepEqual(order.filter(text=>count(text)!==1),[]);
+  assert.deepEqual(positions,positions.toSorted((a,b)=>a-b));
+  assert.equal(count('data-profile-confirmation'),5);
+  assert.equal(count('Optional disclosures'),1);
+  assert.doesNotMatch(html,/Postal code · optional/);
+});
+
+// The button beside Email names the state of the Google sign-in, with the address escaped in its tooltip.
+test('the email button reads Connect, Connected or Reconnect',()=>{
+  const google={google_ready:true,expired:false};
+  for(const [mailbox,label,title] of [[undefined,'Connect','Let your agent read emailed sign-in codes'],
+    [{...google,connected:false,address:''},'Connect','Let your agent read emailed sign-in codes'],
+    [{...google,connected:true,address:'a<b>@example.invalid'},'Connected','Connected to a&lt;b&gt;@example.invalid'],
+    [{...google,connected:true,address:'a@example.invalid',expired:true},'Reconnect','Your Google sign-in has expired']]){
+    state.data.mailbox=mailbox;
+    renderProfile(root);
+    assert.ok(root.innerHTML.includes(`<button type="button" class="quiet" data-mailbox title="${title}">${label}</button>`),label);
+  }
+});
+
+// A refused import says why in the service's own words.
+test('a refused resume import shows the reason given',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  globalThis.FileReader=class {readAsDataURL() {this.result='data:application/pdf;base64,QUJD';queueMicrotask(()=>this.onload());}};
+  t.after(()=>{delete globalThis.FileReader;});
+  const refusal='Choose an active uploaded resume.';
+  respond=async path=>({ok:true,data:path==='/api/import'?{task:'import'}:{...server,tasks:[{id:'import',status:'error',message:refusal}]}});
+  const outcome=assert.rejects(upload({name:'Resume.pdf',size:3},'resume',{replace:'earlier'}),{message:refusal});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(700);
+  await outcome;
+  assert.deepEqual(calls[0],{path:'/api/import',payload:{replace:'earlier',filename:'Resume.pdf',kind:'resume',data:'QUJD'}});
 });
 
 // A failed save cannot erase the local draft or turn an edit into a confirmed fact.
@@ -159,100 +201,6 @@ test('adding a language retains unsaved experience edits',()=>{
   assert.match(root.innerHTML,/>Changed experience details<\/textarea>/);
   assert.match(root.innerHTML,/name="languages\.2\.name"/);
   assert.deepEqual(calls,[]);
-});
-
-// An old Python process cannot silently discard fields supported only by newer JavaScript.
-test('missing runtime schema prevents POST and retains the local draft',async()=>{
-  delete state.data.profile_schema;
-  form.fields.get('languages.0.name').value='German';
-  form.emit('input',{target:{name:'languages.0.name'}});
-  form.emit('submit',{preventDefault(){}});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls,[]);
-  renderProfile(root);
-  assert.match(root.innerHTML,/value="German"/);
-  assert.match(document.querySelector('#toast').textContent,/full restart/);
-  assert.doesNotMatch(document.querySelector('#toast').textContent,/saved/i);
-});
-
-// A stale service or a partial response must leave user-edited preferences recoverable.
-test('older schemas and discarded preference fields preserve the draft',async()=>{
-  state.data.profile_schema=14;
-  form.fields.get('gender').value='Prefer not to disclose';
-  form.fields.get('relative_companies').value=['Company & Co.'];
-  form.emit('input',{target:{name:'relative_companies'}});
-  form.emit('submit',{preventDefault(){}});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls,[]);
-  state.data.profile_schema=15;
-  for(const key of ['gender','disciplinary_action','relative_companies']){
-    respond=async(path,payload)=>{
-      const saved={...structuredClone(payload),revision:5};delete saved.preferences[key];
-      return {ok:true,data:saved};
-    };
-    form.emit('submit',{preventDefault(){}});
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.match(document.querySelector('#toast').textContent,/did not retain/);
-    renderProfile(root);
-    assert.match(root.innerHTML,/name="gender" type="text" value="Prefer not to disclose"/);
-    assert.match(root.innerHTML,/value="Company &amp; Co\."/);
-  }
-});
-
-// A postal edit survives an old runtime or a response that drops its leading zero.
-test('postal code save requires the new schema and exact returned text',async()=>{
-  state.data.profile_schema=7;
-  form.fields.get('identity.postal_code').value='02108-1234';
-  form.emit('input',{target:{name:'identity.postal_code'}});
-  form.emit('submit',{preventDefault(){}});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls,[]);
-  state.data.profile_schema=15;
-  respond=async(path,payload)=>({ok:true,data:{...structuredClone(payload),revision:5,
-    identity:{...payload.identity,postal_code:'2108-1234'}}});
-  form.emit('submit',{preventDefault(){}});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.match(document.querySelector('#toast').textContent,/postal code was not saved/);
-  renderProfile(root);
-  assert.match(root.innerHTML,/name="identity.postal_code" type="text" value="02108-1234"/);
-  assert.equal(state.data.profile.revision,4);
-});
-
-// A nominally successful API response must prove that it retained every submitted row field.
-test('a server response dropping languages preserves the draft without success',async()=>{
-  form.fields.get('languages.0.name').value='German';
-  form.fields.get('experiences.0.job_type').value='Part-time';
-  form.emit('input',{target:{name:'languages.0.name'}});
-  respond=async(path,payload)=>{
-    const result={...structuredClone(payload),revision:5};delete result.languages;
-    return {ok:true,data:result};
-  };
-  form.emit('submit',{preventDefault(){}});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls.map(call=>call.path),['/api/profile']);
-  assert.equal(state.data.profile.revision,4);
-  renderProfile(root);
-  assert.match(root.innerHTML,/value="German"/);
-  assert.match(root.innerHTML,/value="Part-time"/);
-  assert.match(document.querySelector('#toast').textContent,/did not retain every profile field/);
-  assert.doesNotMatch(document.querySelector('#toast').textContent,/saved/i);
-});
-
-// A response without a complete canonical profile or advancing revision cannot clear local edits.
-test('malformed and unadvanced canonical responses retain the unsaved draft',async()=>{
-  form.fields.get('experiences.0.details').value='Keep these new experience facts';
-  form.emit('input',{target:{name:'experiences.0.details'}});
-  for(const changes of [{identity:null},{preferences:null},{skills:'wrong shape'},
-    {confirmed:true},{revision:4}]){
-    respond=async(path,payload)=>({ok:true,data:{...structuredClone(payload),revision:5,...changes}});
-    form.emit('submit',{preventDefault(){}});
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(state.data.profile.revision,4);
-    assert.match(document.querySelector('#toast').textContent,/could not be verified/);
-    renderProfile(root);
-    assert.match(root.innerHTML,/>Keep these new experience facts<\/textarea>/);
-  }
-  assert.ok(calls.every(call=>call.path==='/api/profile'));
 });
 
 // Real save handlers and an independently delayed poll must retain the canonical saved profile.

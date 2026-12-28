@@ -2,8 +2,7 @@
 
 import uuid
 
-from .agent_contract import object_fields, string
-from .application_policy import search_scope
+from .agent_contract import string
 from .hub_jobs import ENDED_EARLY, HubJobs
 from .idle_sleep import IdleSleepGuard
 from .run_records import recover_attempts, run_report, save_run
@@ -12,20 +11,21 @@ from .tool_catalog import RUN_MODES
 
 MAX_LOCATIONS = 10
 JOB_IN_PROGRESS = ("Your agent is applying to a job. Try again once it records that job's outcome, "
-                   "or after it ends the run.")
+                   "or after it ends the run.")  # Also shown while several are in progress: the next step is the same.
 USER_QUIT = "The user quit ApplyDesk, which ended this run. Ask the user before starting another run."
 
 
 def run_plan(workspace, data):
     """Check the settings the agent passed from the user's request; the profile must be confirmed."""
-    object_fields(data, ["request", "mode", "count", "locations"])
     if data["mode"] not in RUN_MODES:
         raise ValueError("Use mode submit, or fill_only when the user will submit the forms themselves.")
     count = data["count"]
     if type(count) is not int or count < 1:
         raise ValueError("Ask the user how many applications to make, and pass that number as count.")
-    scope = search_scope(workspace.profile(), _locations(data["locations"]))
-    return {"request": string(data["request"], 2000), "mode": data["mode"], "limit": count, "scope": scope}
+    if not workspace.profile()["confirmed"]:
+        raise ValueError("Confirm your profile before unattended applications.")
+    return {"request": string(data["request"], 2000), "mode": data["mode"], "limit": count,
+            "locations": _locations(data["locations"])}
 
 
 def _locations(values):
@@ -61,13 +61,12 @@ class HubRuns:
             self._close("ended")
             hashes = {record["id"]: record["source_sha256"] for record in self.w.resumes.list()}
             self.run = {"id": uuid.uuid4().hex, "origin": "mcp", "session_id": session_id, "status": "running",
-                        "started_at": now(), "current_job": None, "results": [], "resume_hashes": hashes, **plan}
+                        "started_at": now(), "in_progress": {}, "results": [], "resume_hashes": hashes, **plan}
             self.save(self.run)
             return self.report(self.run)
 
     def end(self, session_id, data):
-        """End the open run from any session; a job left in progress is closed safely."""
-        object_fields(data, ["run_id"])
+        """End the open run from any session; jobs left in progress are closed safely."""
         with self.lock:
             run = self.run
             if not run or run["id"] != data["run_id"] or run["status"] != "running":
@@ -81,7 +80,8 @@ class HubRuns:
         if not run or run["id"] != string(run_id, 100) or run["status"] != "running":
             raise ValueError(self._closed_message(run_id))
         if run["session_id"] != session_id:
-            raise ValueError("This run was started in an earlier agent session. End it and start a new run.")
+            raise ValueError("This run was started in an earlier agent session. End it and start a new run. "
+                             "A sub-agent stops and reports this to the main agent instead.")
         return run
 
     def open_run(self):
@@ -98,28 +98,28 @@ class HubRuns:
     def require_idle(self):
         """Refuse a new run, deletions and removals while a job is in progress."""
         with self.lock:
-            if self.run and self.run["status"] == "running" and self.run["current_job"]:
+            if self.run and self.run["status"] == "running" and self.run["in_progress"]:
                 raise ValueError(JOB_IN_PROGRESS)
 
-    def save(self, run, interrupted_job_id=None):
-        """Store the run's counts; it completes once its count is used, and the Mac sleeps again after."""
-        save_run(self.w, run, interrupted_job_id)
-        if run["status"] == "running" and run["remaining_count"] == 0 and not run["current_job"]:
-            run.update(status="complete", finished_at=now())
-            save_run(self.w, run)
-        self.awake.keep_awake(bool(self.run) and self.run["status"] == "running")
+    def save(self, run, interrupted_job_ids=()):
+        """Persist the run and let the Mac sleep again when it ends."""
+        save_run(self.w, run, interrupted_job_ids)
+        self.awake.keep_awake(self.open_run() is not None)
 
     def close(self):
-        """Let the Mac sleep when ApplyDesk quits; the next launch marks an open run interrupted."""
+        """Let the Mac sleep and remove staged uploads when ApplyDesk quits; the next launch marks an open run interrupted."""
         self.awake.keep_awake(False)
+        run = self.run or {}
+        if self.jobs.release_uploads(run):  # Without the service, the upload hook must find no file to allow.
+            save_run(self.w, run)
 
     def _close(self, status):
-        """Close the open run, keeping its record, its counts and any interrupted job."""
+        """Close the open run, keeping its record, its counts and any interrupted jobs."""
         run = self.run
         if not run or run["status"] != "running":
             return
         interrupted = self.jobs.abandon(run)
-        run.update(status=status, current_job=None, finished_at=now())
+        run.update(status=status, in_progress={}, finished_at=now())
         self.save(run, interrupted)
 
     def _closed_message(self, run_id):
@@ -130,17 +130,18 @@ class HubRuns:
         return "This run is not open. Start a new run for the user's request."
 
     def _recover(self):
-        """After a restart nothing is in progress: an open run ends as interrupted and its job is closed."""
+        """After a restart nothing is in progress: an open run ends as interrupted and its jobs are closed."""
+        self.w.staging.clear()  # A crash can leave copies behind that no job may attach any more.
         for run in self.w.store.all("application_run"):
             if run["status"] == "running":
                 self.run = run
                 self._close("interrupted")
         recover_attempts(self.w)
         for job in self.w.store.all("job"):
-            if job["status"] == "preparing":  # Rows an earlier version left mid-application.
+            if job["status"] == "preparing":  # A crash between claiming a row and saving its run leaves no run to close it.
                 self.w.store.job(job["id"], status="needs_review", exceptions=[ENDED_EARLY])
 
     def report(self, run):
         """Summarize a run for the agent: counts, settings and each job's result."""
-        return {**run_report(run), "request": run["request"], "locations": run["scope"]["locations"],
-                "current_job": run["current_job"], "results": run["results"]}
+        return {**run_report(run), "request": run["request"], "locations": run["locations"],
+                "in_progress": list(run["in_progress"]), "results": run["results"]}

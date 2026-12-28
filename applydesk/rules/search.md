@@ -27,10 +27,12 @@ careers site.
    repeat.
 4. Open promising results one at a time and read each complete description, scrolling to its end.
    Go back to the results or close the listing's tab before opening the next one.
-5. Check the mandatory requirements against the profile before saving (topic `screening`).
+5. Check the mandatory requirements against the profile before saving (topic `screening`). Do not
+   save a listing whose only way to apply is to send an email (topic `workflow`, Email).
 6. Save each match with `save_job`: the listing's address from the address bar, the company and
    title exactly as shown, and the complete description as shown (responsibilities,
-   requirements and compensation).
+   requirements and compensation). If it answers `excluded`, the user removed that job or you
+   skipped it earlier, and it left the tracker: leave it.
 7. Spread the search across companies and recruiting systems. Save at most 2 listings per company,
    counting its standing applications in `workspace_overview` (topic `submission`).
 8. Honor the count the user asks for. With no count, ask for one first if the user wants you to

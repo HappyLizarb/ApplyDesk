@@ -80,27 +80,3 @@ test('a failed newer request does not discard an earlier valid response',async()
   await earlier;
   assert.deepEqual(state.data,saved);
 });
-
-// Invalid snapshots never replace the last working state or publish update events.
-test('malformed workspace responses leave the current profile untouched',async()=>{
-  const invalid=[null,[],{jobs:[],profile:null},{jobs:{},profile:before.profile},
-    {jobs:[],profile:[]},{jobs:[],profile:{revision:8}},
-    ...[-1,1.5,'8',Number.MAX_SAFE_INTEGER+1].map(revision=>({jobs:[],profile:{revision,confirmed:false}}))];
-  for(const payload of invalid){
-    const current=state.data,pending=refresh();
-    requests.at(-1).reply(payload);
-    await assert.rejects(pending,/invalid state/);
-    assert.equal(state.data,current);
-  }
-  assert.deepEqual(events,[]);
-});
-
-// A response already superseded by valid state is irrelevant, including an obsolete malformed body.
-test('a superseded malformed response resolves to the current state',async()=>{
-  const older=refresh(),newer=refresh();
-  requests[1].reply(structuredClone(saved));
-  await newer;
-  requests[0].reply(null);
-  assert.equal(await older,state.data);
-  assert.deepEqual(state.data,saved);
-});

@@ -1,6 +1,5 @@
 """User-supplied US restrictions stay explicit and independent of legal work permission."""
 
-import copy
 import unittest
 
 from applydesk.profile import empty_profile, model_profile, profile_with_defaults, validate_profile
@@ -41,27 +40,8 @@ class AuthorizationDetailTests(unittest.TestCase):
         for country, sponsorship in [("GB", "no"), ("US", "yes"), ("US", "")]:
             source = self.source()
             source["authorizations"][0].update(country=country, sponsorship_required=sponsorship)
-            before = copy.deepcopy(source)
-            for result in [profile_with_defaults(source), validate_profile(source, empty_profile())]:
-                self.assertEqual(result["authorizations"][0]["immigration_status"], "")
-                self.assertEqual(result["authorizations"][0]["restrictions"], "")
-                self.assertEqual(result["authorizations"][0]["status"], "unknown")
-            self.assertEqual(source, before)
-
-    def test_legacy_rows_gain_blank_details_without_mutating_saved_records(self):
-        """Missing details remain unknown even for an older authorized-no-sponsor record."""
-        source = self.source()
-        source.update(revision=7)
-        source["authorizations"] = [{"country": "US", "status": "authorized_no_sponsor"}]
-        before = copy.deepcopy(source)
-        restored = profile_with_defaults(source)
-        saved = validate_profile(source, empty_profile())
-        for result in [restored, saved]:
-            self.assertEqual(result["authorizations"][0]["immigration_status"], "")
-            self.assertEqual(result["authorizations"][0]["restrictions"], "")
-            self.assertEqual(result["authorizations"][0]["status"], "authorized_no_sponsor")
-        self.assertEqual(source, before)
-        self.assertEqual((restored["revision"], restored["confirmed"]), (7, True))
+            row = validate_profile(source, empty_profile())["authorizations"][0]
+            self.assertEqual((row["immigration_status"], row["restrictions"], row["status"]), ("", "", "unknown"))
 
     def test_active_status_and_restrictions_are_validated_as_bounded_plain_text(self):
         """Only supported status IDs and plain restriction notes cross the save boundary."""
@@ -138,23 +118,12 @@ class VoluntaryDisclosureTests(unittest.TestCase):
             saved['preferences']['race'] = race
             self.assertEqual(validate_profile(saved, saved)['preferences']['ethnicity'], '')
 
-    def test_older_combined_race_answers_split_once(self):
-        for combined, expected in (('Asian - Chinese', ('Asian', 'Chinese')), ('Asian', ('Asian', '')),
-                                   ('Afro-Caribbean', ('Afro-Caribbean', ''))):
-            old = self.profile()
-            old['preferences']['race'] = combined
-            del old['preferences']['ethnicity']
-            for read in (profile_with_defaults(old), validate_profile(old, old)):
-                self.assertEqual((read['preferences']['race'], read['preferences']['ethnicity']), expected)
-
     def test_military_service_requires_its_own_answer_and_stays_out_of_screening(self):
         profile = self.profile()
         self.assertEqual(profile['preferences']['veteran_service'], 'unknown')
         profile['preferences']['veteran_service'] = 'no'
         saved = validate_profile(profile, profile)
         self.assertNotIn('veteran_service', model_profile(saved)['preferences'])
-        del profile['preferences']['veteran_service']
-        self.assertEqual(validate_profile(profile, saved)['preferences']['veteran_service'], 'no')
         profile['preferences']['veteran_service'] = 'yes'
         updated = validate_profile(profile, saved)
         self.assertEqual(updated['preferences']['veteran_service'], 'yes')

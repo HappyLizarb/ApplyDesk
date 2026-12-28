@@ -1,10 +1,10 @@
-"""Application run records: counts from durable attempts, eligible jobs and restart recovery."""
+"""Application run records: counts from durable attempts and restart recovery."""
 
-from .submission_ledger import attempt_key, finish_attempt
+from .submission_ledger import finish_attempt
 from .storage import now
 
 REPORT_FIELDS = ("id", "mode", "limit", "status", "submitted_count", "attempted_count", "uncertain_count",
-                 "filled_count", "remaining_count", "interrupted_job")
+                 "filled_count", "remaining_count", "interrupted_jobs")
 
 
 def run_report(run):
@@ -12,41 +12,35 @@ def run_report(run):
     return {key: run[key] for key in REPORT_FIELDS if key in run}
 
 
-def save_run(workspace, run, interrupted_job_id=None):
-    """Report counts and any interrupted job's outcome from durable submission attempts."""
+def save_run(workspace, run, interrupted_job_ids=()):
+    """Report counts and each interrupted job's outcome from durable submission attempts."""
     attempts = [item for item in workspace.store.all("submission_attempt") if item["run_id"] == run["id"]]
-    if interrupted_job_id:
-        attempt = next((item for item in attempts if item["job_id"] == interrupted_job_id), {})
-        run["interrupted_job"] = {"job_id": interrupted_job_id, "submission_status": attempt.get("status", "not_attempted"),
-                                  "receipt_confirmed": (attempt.get("receipt") or {}).get("confirmed") is True}
+    if interrupted_job_ids:
+        by_job = {item["job_id"]: item for item in attempts}
+        run["interrupted_jobs"] = [
+            {"job_id": job_id, "submission_status": by_job.get(job_id, {}).get("status", "not_attempted"),
+             "receipt_confirmed": (by_job.get(job_id, {}).get("receipt") or {}).get("confirmed") is True}
+            for job_id in interrupted_job_ids]
     else:
-        run.pop("interrupted_job", None)
+        run.pop("interrupted_jobs", None)
     run.update(attempted_count=len(attempts), submitted_count=sum(item["status"] == "submitted" for item in attempts),
                uncertain_count=sum(item["status"] in {"submitting", "submission_unknown"} for item in attempts))
     # A fill-only run spends its count on filled forms, since it never submits.
     used = len(attempts)
-    if run.get("mode") == "fill_only":
-        used = run["filled_count"] = sum(item.get("status") == "filled" for item in run["results"])
-    run["remaining_count"] = None if run["limit"] is None else max(0, run["limit"] - used)
+    if run["mode"] == "fill_only":
+        used = run["filled_count"] = sum(item["status"] == "filled" for item in run["results"])
+    run["remaining_count"] = max(0, run["limit"] - used)
     run["updated_at"] = now()
+    # Complete the run in the same write as its final counts, once every reservation is resolved.
+    if run.get("status") == "running" and not run["remaining_count"] and not run["in_progress"]:
+        run.update(status="complete", finished_at=run["updated_at"])
     workspace.store.put("application_run", run["id"], run)
 
 
-def candidate_jobs(workspace, selected_ids=()):
-    """Only complete captures are eligible; attempted or removed listings never reenter the queue."""
-    candidates, identities = [], set()
-    saved = workspace.store.all("job")
-    ordered = [next(job for job in saved if job["id"] == identity) for identity in selected_ids] if selected_ids else saved
-    for job in ordered:
-        source = job.get("recommendation_source") or job.get("public_source") or {}
-        identity = attempt_key(job)
-        if (source.get("complete") is not True or job.get("removed_at") or job.get("manual_status") in {"submitted", "skipped"}
-                or job["status"] in {"submitted", "submitting", "submission_unknown"} or identity in identities
-                or workspace.store.get("submission_attempt", identity)):
-            continue
-        identities.add(identity)
-        candidates.append(job)
-    return candidates
+def letter_used(workspace, job_id):
+    """A cover letter written for a job counts as used once the job's form was filled or its Submit was clicked."""
+    if workspace.store.get("job", job_id).get("cover_state") == "generated":
+        workspace.store.job(job_id, cover_state="used")
 
 
 def recover_attempts(workspace):
@@ -54,3 +48,4 @@ def recover_attempts(workspace):
     for attempt in workspace.store.all("submission_attempt"):
         if attempt["status"] == "submitting":
             finish_attempt(workspace, workspace.store.get("job", attempt["job_id"]), attempt, "submission_unknown", {})
+            letter_used(workspace, attempt["job_id"])

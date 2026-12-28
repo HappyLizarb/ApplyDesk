@@ -4,7 +4,7 @@ import copy
 import unittest
 
 from applydesk.applicant_answers import application_facts
-from applydesk.profile import PROFILE_SCHEMA_VERSION, empty_profile, model_profile, profile_with_defaults, validate_profile
+from applydesk.profile import empty_profile, model_profile, profile_with_defaults, validate_profile
 from applydesk.workspace import Workspace
 from workspace_fixture import EmptyWorkspace
 
@@ -24,12 +24,11 @@ class ProfileFieldTests(unittest.TestCase):
 
     def test_full_save_preserves_new_fields_and_dates_without_inferred_duration(self):
         source = self.source()
-        result = validate_profile(source, {"revision": 4, "transcript_id": "transcript"})
+        result = validate_profile(source, {"revision": 4})
         self.assertEqual(result["experiences"], source["experiences"])
         self.assertEqual(result["projects"], source["projects"])
         self.assertEqual(result["languages"], source["languages"])
         self.assertEqual(result["revision"], 5)
-        self.assertEqual(result["transcript_id"], "transcript")
         self.assertNotIn("duration", result["experiences"][0])
         self.assertEqual(result["projects"][0]["start"], "2024")
         self.assertEqual(result["projects"][0]["end"], "Present")
@@ -126,7 +125,8 @@ class ProfileSaveTests(EmptyWorkspace):
         profile = empty_profile()
         profile["identity"].update(legal_name="Test Applicant", email="test@example.invalid", postal_code="SW1A 1AA")
         profile["education"] = [{"institution": "Example University", "degree": "BS", "field": "Engineering",
-                                  "gpa": "3.85", "gpa_scale": "4.00", "start": "2021", "end": "2025", "coursework": "Circuit design"}]
+                                  "gpa": "3.85", "gpa_scale": "4.00", "start": "2021", "end": "2025", "coursework": "Circuit design",
+                                  "school_id": "example", "transcript_id": ""}]
         profile["experiences"] = [{"company": "Example employer", "title": "Designer", "job_type": "Contract",
                                    "start": "2024-04", "end": "2025-01", "location": "Remote", "details": "Built forms."}]
         profile["projects"] = [{"name": "Example project", "start": "2025-03", "end": "Present",
@@ -146,21 +146,48 @@ class ProfileSaveTests(EmptyWorkspace):
         answers = {row["id"]: row["text"] for row in application_facts(saved, {"company": "Example"})}
         self.assertEqual(answers["application.test_scores"], "SAT score: 1540; ACT score: Did not take; GRE score: Did not take.")
         self.assertNotIn("application.test_scores", {row["id"] for row in application_facts({**saved, "confirmed": False}, {"company": "Example"})})
-        source.pop("test_scores")
-        self.assertEqual(validate_profile(source, saved)["test_scores"], saved["test_scores"])
         for scores in ({"sat": "1610"}, {"sat": "399"}, {"act": "37"}, {"act": "0"}, {"gre": "341"}, {"sat": "good"}, {"sat": "\u0661\u0662\u0660\u0660"}, []):
             with self.subTest(scores=scores), self.assertRaises(ValueError):
                 validate_profile({**source, "test_scores": scores}, empty_profile())
         older = {key: value for key, value in saved.items() if key != "test_scores"}
         self.assertEqual(profile_with_defaults(older)["test_scores"], {"sat": "", "act": "", "gre": ""})
 
-    def test_minimum_salary_is_visible_to_earlier_users_and_blank_for_new_ones(self):
-        """The amount that used to be hidden becomes an editable field; clearing it stays cleared."""
+    def test_salary_currency_pronouns_and_the_kind_of_disciplinary_action_are_saved(self):
+        source = self.w.profile()
+        self.assertEqual((source["preferences"]["minimum_salary_currency"], source["preferences"]["pronouns"]), ("USD", ""))
+        source["preferences"].update(minimum_salary="1,234,567", minimum_salary_currency="EUR", pronouns=" they/them ",
+                                     disciplinary_action="yes", disciplinary_kind="academic")
+        saved = self.w.save_profile(source)["preferences"]
+        self.assertEqual([saved[key] for key in ("minimum_salary", "minimum_salary_currency", "pronouns", "disciplinary_kind")],
+                         ["1234567", "EUR", "they/them", "academic"])
+        # Neither private answer reaches screening or document writing.
+        screened = model_profile(self.w.profile())["preferences"]
+        self.assertFalse({"pronouns", "disciplinary_kind", "disciplinary_action"} & set(screened))
+        # The kind belongs to a Yes only, and both new choices come from fixed lists.
+        saved = self.w.save_profile({**source, "preferences": {**source["preferences"], "disciplinary_action": "no"}})
+        self.assertEqual(saved["preferences"]["disciplinary_kind"], "")
+        for change in ({"minimum_salary_currency": "XXX"}, {"disciplinary_kind": "other"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.w.save_profile({**source, "preferences": {**source["preferences"], **change}})
+
+    def test_license_and_relocation_answers_become_facts_for_forms(self):
+        source = self.w.profile()
+        source["identity"].update(country="US", legal_name="Alex Test", email="alex@example.test")
+        source["preferences"].update(drivers_license="yes", drivers_license_state="California", willing_to_relocate="yes")
+        saved = self.w.save_profile({**source, "confirmed": True})
+        facts = {fact["id"]: fact["text"] for fact in saved["facts"]}
+        self.assertEqual(facts["preferences.drivers_license"], "Valid driver's license: yes (issued by California)")
+        # The user decided that relocating always comes with a Yes to needing assistance.
+        self.assertEqual(facts["preferences.willing_to_relocate"], "Willing to relocate: yes; needs relocation assistance: yes")
+        # A state belongs to a Yes at a US address only.
+        abroad = self.w.save_profile({**source, "identity": {**source["identity"], "country": "CA"}})
+        self.assertEqual((abroad["preferences"]["drivers_license"], abroad["preferences"]["drivers_license_state"]), ("yes", ""))
+        none = self.w.save_profile({**source, "preferences": {**source["preferences"], "drivers_license": "no"}})
+        self.assertEqual(none["preferences"]["drivers_license_state"], "")
+
+    def test_minimum_salary_is_saved_as_digits_and_can_be_cleared(self):
         self.assertEqual(empty_profile()["preferences"]["minimum_salary"], "")
         source = self.draft()
-        del source["preferences"]["minimum_salary"]
-        self.w.store.put("profile", "main", {**source, "revision": 4})
-        self.assertEqual(self.w.profile()["preferences"]["minimum_salary"], "80000")
         source["preferences"]["minimum_salary"] = " $95,000 "
         self.assertEqual(self.w.save_profile(source)["preferences"]["minimum_salary"], "95000")
         source["preferences"]["minimum_salary"] = ""
@@ -180,10 +207,8 @@ class ProfileSaveTests(EmptyWorkspace):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 self.w.save_profile({**source, "referrals": [row]})
 
-    def test_state_advertises_loaded_profile_schema(self):
+    def test_state_holds_the_profile_and_reads_no_secret(self):
         state = self.w.state()
-        self.assertEqual(state["profile_schema"], 15)
-        self.assertEqual(state["profile_schema"], PROFILE_SCHEMA_VERSION)
         self.assertIn("languages", state["profile"])
         self.assertEqual(self.w.secrets.reads, [])
 
@@ -227,32 +252,9 @@ class ProfileSaveTests(EmptyWorkspace):
         self.assertIn("start: 2025-03", facts["projects.0"])
         self.assertIn("Professional working proficiency", facts["languages.0"])
 
-    def test_legacy_free_text_does_not_supply_answers_after_update(self):
-        """Past free text cannot become a new affiliation, disclosure, or citable answer."""
-        source = self.draft()
-        source.update(confirmed=True, revision=8)
-        for key in ("disciplinary_action", "relative_companies"):
-            del source["preferences"][key]
-        source["preferences"]["application_answers"] = ["Yes for Example"]
-        retired = {"id": "preferences.application_answers.0", "kind": "application_answer",
-                   "text": "Yes for Example", "confirmed": True}
-        source["facts"] = [retired]
-        self.w.store.put("profile", "main", source)
-        restored = self.w.profile()
-        self.assertEqual(restored["preferences"]["disciplinary_action"], "unknown")
-        self.assertEqual(restored["preferences"]["relative_companies"], [])
-        for current in (restored, model_profile(source), self.w.save_profile(source)):
-            self.assertNotIn("application_answers", current["preferences"])
-            self.assertNotIn(retired, current["facts"])
-        self.assertEqual(restored["revision"], 8)
-
-    def test_affiliations_and_discipline_support_old_clients_and_explicit_clearing(self):
-        """An older form can still edit a profile without deleting the newer answers."""
+    def test_affiliations_and_discipline_are_saved_cleared_and_checked(self):
         source = self.draft()
         source["preferences"].update(relative_companies=["Studio A"], disciplinary_action="yes")
-        self.w.save_profile(source)
-        for key in ("disciplinary_action", "relative_companies"):
-            del source["preferences"][key]
         saved = self.w.save_profile(source)
         self.assertEqual(saved["preferences"]["relative_companies"], ["Studio A"])
         self.assertEqual(saved["preferences"]["disciplinary_action"], "yes")
@@ -264,23 +266,6 @@ class ProfileSaveTests(EmptyWorkspace):
                            ("disciplinary_action", "decline")):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 self.w.save_profile({**cleared, "preferences": {**cleared["preferences"], key: value}})
-
-    def test_legacy_gpa_read_does_not_write_or_reconfirm_the_profile(self):
-        """Opening schema-five controls must not change persisted legacy profile bytes."""
-        source = self.draft()
-        source["education"] = [{"gpa": "3.85 / 4.00"}, {"gpa": "3.85"},
-                               {"gpa": "3.85 / 4.00", "gpa_scale": ""},
-                               {"gpa": "3.85 / 4.00", "gpa_scale": "Explicit scale"},
-                               {"gpa": "3.85 / 4.00 weighted"}]
-        source.update(revision=9, confirmed=True)
-        self.w.store.put("profile", "main", source)
-        restored = self.w.profile()
-        grades = [(row["gpa"], row["gpa_scale"]) for row in restored["education"]]
-        self.assertEqual(grades, [("3.85", "4.00"), ("3.85", ""), ("3.85 / 4.00", ""),
-                                  ("3.85 / 4.00", "Explicit scale"), ("3.85 / 4.00 weighted", "")])
-        self.assertEqual(restored["facts"], source["facts"])
-        self.assertEqual((restored["revision"], restored["confirmed"]), (9, True))
-        self.assertEqual(self.w.store.get("profile", "main"), source)
 
 
 if __name__ == "__main__":

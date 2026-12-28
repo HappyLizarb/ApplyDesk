@@ -8,8 +8,9 @@ function accountRow(row) {
   const password=row.has_password?`<span class="account-password" data-password="${h(row.id)}">Loading…</span>
     <button type="button" class="quiet" data-copy="${h(row.id)}" aria-label="Copy ${h(row.company)} password">Copy</button>`:
     '<span class="badge needs_review">No password saved</span>';
-  return `<div class="account-row" data-account="${h(row.id)}"><div class="account-identity"><h3>${h(row.company)}</h3>
-    <div class="small">${h(row.account)}</div><a class="small" href="${h(row.origin)}" target="_blank" rel="noopener noreferrer">${h(row.origin.replace(/^https:\/\//,''))}</a></div>
+  // The company name is the link to the employer's sign-in site; the address shows on hover.
+  return `<div class="account-row" data-account="${h(row.id)}"><div class="account-identity"><h3><a href="${h(row.origin)}" target="_blank" rel="noopener noreferrer" title="${h(row.origin.replace(/^https:\/\//,''))}">${h(row.company)}</a></h3>
+    <div class="small">${h(row.account)}</div></div>
     <div class="account-actions">${password}<button type="button" class="quiet" data-edit="${h(row.id)}" aria-label="Edit ${h(row.company)} account">Edit</button></div></div>`;
 }
 
@@ -36,7 +37,7 @@ export function updateAccounts(root) {
 const readPassword=async id=>(await api('account/password',{id})).password;
 
 // Show the saved password in an account form; if it cannot be read, a blank field still keeps it.
-export async function fillPassword(input,id) {
+async function fillPassword(input,id) {
   try {
     const password=await readPassword(id);
     if(!input.value)input.value=password;
@@ -49,14 +50,24 @@ function editAccount(id,root) {
   const dialog=modal(row.company+' account',`<form><div class="modal-body"><label>Account email or username<input name="account" value="${h(row.account)}" maxlength="500" autocomplete="off" required></label>
     <label class="detail-section">Password<input name="password" type="text" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="${row.has_password?'Saved · leave blank to keep':'Enter the account password'}"></label>
     <p class="muted small">This changes what ApplyDesk remembers, not the password on the employer’s site.</p></div><div class="modal-foot"><button class="primary">Save account</button></div></form>`);
-  if(row.has_password)fillPassword(dialog.querySelector('[name=password]'),id);
-  dialog.querySelector('form').onsubmit=event=>{
+  bindAccountForm(dialog,{account:row,root});
+}
+
+// Only the job form can supply an origin. The Accounts page always edits the existing sign-in site.
+export function bindAccountForm(dialog,{job,account,root}) {
+  const row=job||account,form=dialog.querySelector('form');
+  const passwordId=job?job.employer_account_id:account.id;
+  if(row.has_password&&passwordId)fillPassword(form.password,passwordId);
+  form.onsubmit=event=>{
     event.preventDefault();
-    const form=event.target;
     busy(event.submitter,async()=>{
-      await api('account/save',{id,account:form.account.value,password:form.password.value});
-      form.password.value='';await refresh();dialog.close();
-      if(state.view==='accounts')renderAccounts(root);
+      const fields={id:row.id,account:form.account.value,password:form.password.value};
+      if(job)fields.account_origin=form.origin.value;
+      await api(job?'job/account':'account/save',fields);
+      form.password.value='';
+      await refresh();
+      dialog.close();
+      if(root&&state.view==='accounts')renderAccounts(root);
       toast('Account saved.');
     });
   };

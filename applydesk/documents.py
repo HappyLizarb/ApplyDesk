@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
-from io import BytesIO
 import hashlib
 import json
 from pathlib import Path
@@ -11,9 +10,8 @@ import tempfile
 import threading
 import uuid
 
-from PIL import Image
-
-from .document_import import MAX_PAGES, read_docx, read_pdf, render_docx, render_pdf, selected_resume, validate_upload
+from .document_import import (MAX_PAGES, RESUME_CHANGED, read_docx, read_pdf, render_docx, render_pdf, validate_package,
+                              validate_upload)
 from .document_deletion import recover_deletions, remove_unused
 
 
@@ -42,111 +40,82 @@ class DocumentService:
         temporary.replace(self.manifest_path)
         self.manifest = records
 
-    def _paths(self, record, pdf, images, source):
-        # Only relative paths leave the service, so HTTP callers need no disk access.
-        record.update(pdf_path=record["source_path"] if pdf == source else str(pdf.relative_to(self.root)),
-                      image_paths=[str(path.relative_to(self.root)) for path in images])
-        for path in (self.root / record["id"]).rglob("*"):
-            path.chmod(0o700 if path.is_dir() else 0o600)
-
     def import_file(self, filename: str, data: bytes, kind: str) -> dict:
         # Original filenames are display metadata; UUIDs select every disk location.
         extension = validate_upload(filename, data)
+        record = {"kind": kind, "filename": filename, "source_sha256": hashlib.sha256(data).hexdigest()}
+        if kind == "resume":
+            record.update(document_type="resume", title=filename)
+        return self._store("original" + extension, data, record)
+
+    def save_letter(self, job_id: str, filename: str, docx: bytes, letter_text: str) -> dict:
+        """Keep the agent's words separately from the rendered letter, which includes the letterhead."""
+        validate_package(docx)
+        record = {"kind": "document", "document_type": "cover_letter", "job_id": job_id, "filename": filename,
+                  "title": filename.removesuffix(".pdf"), "letter_text": letter_text,
+                  "docx_sha256": hashlib.sha256(docx).hexdigest()}
+        return self._store("letter.docx", docx, record)
+
+    def _store(self, source_name, data, record):
+        """Publish a complete private document or remove its entire unfinished directory."""
         identity = uuid.uuid4().hex
         directory = self.root / identity
         directory.mkdir(mode=0o700)
-        source = directory / ("original" + extension)
+        source = directory / source_name
         try:
             source.write_bytes(data)
-            record = {"id": identity, "kind": kind, "filename": filename,
-                      "created_at": datetime.now(timezone.utc).isoformat(),
-                      "source_path": str(source.relative_to(self.root)),
-                      "source_sha256": hashlib.sha256(data).hexdigest()}
+            record.update(id=identity, created_at=datetime.now(timezone.utc).isoformat())
+            if "source_sha256" in record:  # Only an uploaded original has a source path.
+                record["source_path"] = str(source.relative_to(self.root))
             self._prepare_import(record, source)
+            for path in directory.rglob("*"):
+                path.chmod(0o700 if path.is_dir() else 0o600)
             return self._save(record)
         except Exception:
             shutil.rmtree(directory, ignore_errors=True)
             raise
 
-    def register_resume(self, path):
-        """Register a native file selection and keep only its previews and private location in the workspace."""
-        source = Path(path)
-        data, binding = selected_resume(source)
-        if Path(binding["canonical"]).is_relative_to(self.root):
-            raise ValueError("Choose the original resume outside ApplyDesk storage.")
-        validate_upload(source.name, data)
-        identity = uuid.uuid4().hex
-        directory = self.root / identity
-        directory.mkdir(mode=0o700)
-        record = {"id": identity, "kind": "resume", "filename": source.name,
-                  "created_at": datetime.now(timezone.utc).isoformat(), "source_path": identity + "/selected-original",
-                  "source_sha256": hashlib.sha256(data).hexdigest(), "source_size": len(data)}
-        try:
-            (directory / ".location").write_text(json.dumps(binding), encoding="utf-8")
-            if source.suffix.lower() == ".docx":
-                # LibreOffice needs a named input. Only this private rendering copy is temporary.
-                with tempfile.TemporaryDirectory(dir=directory, prefix=".render-") as temp:
-                    render_input = Path(temp) / "resume.docx"
-                    render_input.write_bytes(data)
-                    self._prepare_import(record, render_input)
-            else:
-                self._prepare_import(record, source, data)
-            self.source_file(record, for_upload=True)
-            self._prepare_resume(record)
-            return self._save(record)
-        except Exception as error:
-            shutil.rmtree(directory, ignore_errors=True)
-            if isinstance(error, ValueError) and str(error).startswith("The selected resume"):
-                raise
-            raise ValueError("Cannot read or preview the selected resume. Choose a readable PDF or DOCX.") from None
-
-    def _prepare_resume(self, record):
-        """Keep uploaded bytes intact and expose complete text solely for independent review."""
-        blocks = record.get("blocks") or [{"id": f"line:{index}", "text": line}
-                                         for index, line in enumerate(record.get("text", "").splitlines()) if line.strip()]
-        record.update(document_type="resume", title=record["filename"],
-                      blocks=[{**block, "editable": False} for block in blocks],
-                      sha256=(record["source_sha256"] if record["pdf_path"] == record["source_path"] else
-                              hashlib.sha256(self.asset(record["pdf_path"]).read_bytes()).hexdigest()))
-
-    def _prepare_import(self, record, source, data=None):
+    def _prepare_import(self, record, source):
         """Extract readable text and render previews without modifying the uploaded source."""
-        directory = self.root / record["id"]
-        if source.suffix.lower() == ".docx":
-            record.update(read_docx(source), needs_manual_entry=False, docx_path=record["source_path"])
-            pdf, images = render_docx(source, directory / "preview")
+        if source.suffix == ".docx":
+            record.update(text=read_docx(source), docx_path=str(source.relative_to(self.root)))
+            pdf, images = render_docx(source, source.parent / "preview")
         else:
-            record.update(read_pdf(BytesIO(data) if data is not None else source))
+            record["text"], page_count = read_pdf(source, with_page_count=True)
             pdf = source
-            images = render_pdf(data if data is not None else source, directory / "source-preview")
-        record["confirmed"] = True
-        record["needs_fidelity_confirmation"] = False
-        record["warnings"] = (["No extractable text was found. OCR is not included; enter profile facts manually."]
-                              if record["needs_manual_entry"] else [])
-        self._paths(record, pdf, images, source)
+            images = render_pdf(source, source.parent / "source-preview", page_count=page_count)
+        record.update(pdf_path=str(pdf.relative_to(self.root)),
+                      image_paths=[str(path.relative_to(self.root)) for path in images])
+        if record.get("document_type") in {"resume", "cover_letter"}:
+            record["sha256"] = self._pdf_hash(record)
+        record["warnings"] = ([] if record["text"].strip() else
+                              ["No extractable text was found. OCR is not included; enter profile facts manually."])
+
+    def _pdf_hash(self, record):
+        """Reuse a freshly checked original's digest only when the original is itself the PDF."""
+        if record["pdf_path"] == record.get("source_path"):
+            return record["source_sha256"]
+        return hashlib.sha256(self.asset(record["pdf_path"]).read_bytes()).hexdigest()
 
     def verify(self, document_id):
-        # Rehash immediately before upload; a stored verdict cannot approve changed bytes.
-        record = self.get(document_id)
-        if record["kind"] == "resume":
-            for key, digest in (("source_path", "source_sha256"), ("pdf_path", "sha256")):
-                if hashlib.sha256(self.asset_bytes(record[key])[1]).hexdigest() != record[digest]:
-                    raise ValueError("The uploaded resume changed. Upload it again.")
-            return True
-        if record["kind"] != "document":
-            raise ValueError("Choose a generated document version.")
-        for path_key, hash_key in (("pdf_path", "sha256"), ("docx_path", "docx_sha256")):
-            actual = hashlib.sha256(self.asset(record[path_key]).read_bytes()).hexdigest()
-            if actual != record[hash_key]:
-                raise ValueError("The saved document changed on disk. Restore the original file before using this attachment.")
+        """Check a library version without handing the caller its private contents."""
+        self.verified_upload(self.get(document_id))
         return True
 
-    def _verify_template(self, record):
-        # An external template edit invalidates the original fidelity decision.
-        for path_key, hash_key in (("source_path", "source_sha256"), ("docx_path", "template_docx_sha256")):
-            actual = hashlib.sha256(self.asset(record[path_key]).read_bytes()).hexdigest()
-            if actual != record[hash_key]:
-                raise ValueError("The archived template changed on disk. Restore the original file to verify this document.")
+    def verified_upload(self, record):
+        """Verify a saved record and return the exact bytes to stage, without reopening a checked file."""
+        if record["kind"] == "resume":
+            source = self._original(record)
+            if self._pdf_hash(record) != record["sha256"]:
+                raise ValueError(RESUME_CHANGED)
+            return source
+        if record["kind"] != "document":
+            raise ValueError("Choose a generated document version.")
+        pdf = self.asset(record["pdf_path"]).read_bytes()
+        if (hashlib.sha256(pdf).hexdigest() != record["sha256"] or
+                hashlib.sha256(self.asset(record["docx_path"]).read_bytes()).hexdigest() != record["docx_sha256"]):
+            raise ValueError("The saved document changed on disk. Restore the original file before using this attachment.")
+        return pdf
 
     def get(self, identity):
         # IDs resolve only through the manifest, not arbitrary user-supplied paths.
@@ -160,7 +129,7 @@ class DocumentService:
         with self.lock:
             record = self.get(identity)
             paths = record.get("image_paths") or []
-            if 0 < len(paths) <= MAX_PAGES and all(self._readable_page(path) for path in paths):
+            if 0 < len(paths) <= MAX_PAGES and all((self.root / path).is_file() for path in paths):
                 return record
             directory = (self.root / identity).resolve()
             if directory.parent != self.root or not directory.is_dir():
@@ -173,21 +142,11 @@ class DocumentService:
                     return {**record, "image_paths": []}
                 rendered = Path(tempfile.mkdtemp(prefix="pages-", dir=directory))
                 pages = [str(path.relative_to(self.root)) for path in render_pdf(pdf, rendered)]
-                self._save({**self.manifest[identity], "image_paths": pages})
-                return self.get(identity)
+                return self._save({**record, "image_paths": pages})
             except Exception:
                 if rendered:
                     shutil.rmtree(rendered, ignore_errors=True)
                 return {**record, "image_paths": []}
-
-    def _readable_page(self, path):
-        """Verify the saved PNG, including its chunks, before offering it in a job preview."""
-        try:
-            with Image.open(self.asset(path), formats=["PNG"]) as page:
-                page.verify()
-            return True
-        except (OSError, TypeError, ValueError, SyntaxError, Image.DecompressionBombError):
-            return False
 
     def remove_upload(self, identity):
         """Delete any selected document's original, previews and manifest entry."""
@@ -200,32 +159,20 @@ class DocumentService:
         with self.lock:
             return deepcopy([record for record in self.manifest.values() if record["kind"] in {"document", "resume"}])
 
-    def source_file(self, record, *, for_upload=False):
-        """Resolve the chosen original for attachments and allow older workspace copies for reading."""
-        if record.get("source_path") != record["id"] + "/selected-original":
-            if for_upload and record["kind"] == "resume":
-                raise ValueError("Choose the original resume again in Profile so ApplyDesk can attach it from its saved location.")
-            return self.asset(record["source_path"])
-        source, _ = self._registered_original(record)
-        return source
+    def original_bytes(self, identity):
+        """Return a saved file exactly as it was imported; bytes that no longer match are refused, never used."""
+        return self._original(self.get(identity))
 
-    def _registered_original(self, record):
-        """Read the registered bytes through the selected file identity without exposing its location."""
-        try:
-            binding = json.loads((self.root / record["id"] / ".location").read_text(encoding="utf-8"))
-            source = Path(binding["path"])
-            if source.name != record["filename"]:
-                raise KeyError
-        except (OSError, UnicodeError, TypeError, ValueError, KeyError):
-            raise ValueError("The selected resume is unavailable. Choose the original file again in Profile.") from None
-        data, _ = selected_resume(source, binding)
-        digest = hashlib.sha256(data).hexdigest()
-        if digest != record["source_sha256"] or len(data) != record.get("source_size"):
-            raise ValueError("The selected resume changed. Choose its current version again in Profile.")
-        return source, data
+    def _original(self, record):
+        """Reject an original that no longer matches the hash saved at import."""
+        data = self.asset(record["source_path"]).read_bytes()
+        if hashlib.sha256(data).hexdigest() != record["source_sha256"]:
+            raise ValueError(RESUME_CHANGED if record["kind"] == "resume" else
+                             "The saved file changed on disk and can no longer be used.")
+        return data
 
     def asset_bytes(self, path):
-        """Serve exactly the checked local selection or a private document's stored media."""
+        """Serve one stored file of a private document, by a path its record names."""
         relative = Path(path)
         if len(relative.parts) < 2 or relative.is_absolute():
             raise ValueError("Document asset not found.")
@@ -233,19 +180,12 @@ class DocumentService:
         allowed = (record.get("source_path"), record.get("pdf_path"), record.get("docx_path"), *record.get("image_paths", []))
         if path not in allowed:
             raise ValueError("Document asset not found.")
-        if relative.name == "selected-original":
-            source, data = self._registered_original(record)
-            return source.name, data
         asset = self.asset(path)
         return asset.name, asset.read_bytes()
 
     def asset(self, path):
-        """Expose document media, including the exact PDF or DOCX explicitly selected for this record."""
+        """Resolve one stored media file of a document; nothing outside the documents folder is ever exposed."""
         relative = Path(path)
-        if len(relative.parts) == 2 and relative.name == "selected-original":
-            record = self.get(relative.parts[0])
-            if record.get("source_path") == path:
-                return self.source_file(record)
         candidate = (self.root / relative).resolve()
         if (relative.is_absolute() or not candidate.is_relative_to(self.root) or candidate.suffix.lower() not in {".pdf", ".docx", ".png"}
                 or any(part.startswith(".") for part in relative.parts) or not candidate.is_file()):

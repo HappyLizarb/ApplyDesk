@@ -1,10 +1,10 @@
 """Confirmed facts are the only source of reusable application answers."""
 
 import copy
-import ipaddress
 import re
-import socket
 from urllib.parse import urlparse
+
+from .profile_fields import SALARY_CURRENCIES, TEST_SCORES, test_scores, text, validate_schools
 
 AUTH_STATUSES = {"authorized_no_sponsor", "authorized_need_sponsor", "not_authorized"}
 IMMIGRATION_STATUSES = {"", "us_citizen", "us_national", "permanent_resident", "f1_opt", "f1_stem_opt", "f1_cpt", "other_work_authorized", "other_unsure"}
@@ -14,14 +14,11 @@ CLEARANCES = (*NO_CLEARANCE, "Public Trust", "Confidential", "Secret", "Top Secr
               "Previously held - now inactive")
 WEBSITE_TYPES = {"LinkedIn", "Portfolio", "GitHub", "Handshake", "Indeed"}
 DISCLOSURES = {"yes", "no", "decline", "unknown"}
-DISCLOSURE_FIELDS = ("disability", "veteran", "veteran_service", "race", "ethnicity", "hispanic", "gender", "disciplinary_action")
-# The browser checks this loaded schema before sending fields an older server would discard.
-PROFILE_SCHEMA_VERSION = 15
-# Label and score range of each optional test; a blank score means the test was not taken.
-TEST_SCORES = {"sat": ("SAT", 400, 1600), "act": ("ACT", 1, 36), "gre": ("GRE", 260, 340)}
-EARLIER_MINIMUM_SALARY = "80000"  # The expected pay used before the user could set it; kept visible in older profiles.
+DISCLOSURE_FIELDS = ("disability", "veteran", "veteran_service", "race", "ethnicity", "hispanic", "gender", "pronouns",
+                     "disciplinary_action")
+DISCIPLINARY_KINDS = ("", "academic", "workplace", "both")  # Where a Yes to disciplinary action happened; blank if not said.
 ROW_FIELDS = {
-    "education": ["institution", "degree", "field", "gpa", "gpa_scale", "start", "end", "coursework"],
+    "education": ["institution", "degree", "field", "gpa", "gpa_scale", "start", "end", "coursework", "school_id", "transcript_id"],
     "experiences": ["company", "title", "job_type", "start", "end", "location", "details"],
     "projects": ["name", "start", "end", "details", "url"],
     "languages": ["name", "proficiency"],
@@ -37,67 +34,23 @@ def empty_profile():
     return {"identity": {key: "" for key in ["legal_name", "given_name", "family_name", "preferred_name", "email", "phone_country_code", "phone", "phone_type", "street_address", "city", "region", "postal_code", "country"]},
             **{key: [] for key in ROW_FIELDS}, "test_scores": dict.fromkeys(TEST_SCORES, ""), "skills": [], "facts": [], "chat_evidence": [],
             "preferences": {"levels": [], "disability": "unknown", "veteran": "unknown", "veteran_service": "unknown",
-                            "race": "", "ethnicity": "", "hispanic": "unknown", "gender": "", "age_18_or_older": "unknown",
-                            "relative_companies": [], "disciplinary_action": "unknown", "minimum_salary": ""},
-            "confirmed": False, "revision": 0, "transcript_id": None}
+                            "race": "", "ethnicity": "", "hispanic": "unknown", "gender": "", "pronouns": "",
+                            "age_18_or_older": "unknown", "relative_companies": [], "disciplinary_action": "unknown",
+                            "disciplinary_kind": "", "minimum_salary": "", "minimum_salary_currency": "USD",
+                            "drivers_license": "unknown", "drivers_license_state": "", "willing_to_relocate": "unknown"},
+            "confirmed": False, "revision": 0}
 
 
 def profile_with_defaults(profile):
     """Add newly introduced fields on read without rewriting or reconfirming saved facts."""
     defaults = empty_profile()
-    result = {**defaults, **_current_fields(profile)}
+    result = {**defaults, **copy.deepcopy(profile)}
     result["identity"] = {**defaults["identity"], **result["identity"]}
-    result["preferences"] = {**defaults["preferences"], **_split_race(result["preferences"])}
-    if profile.get("revision") and "minimum_salary" not in profile.get("preferences", {}):
-        result["preferences"]["minimum_salary"] = EARLIER_MINIMUM_SALARY
+    result["preferences"] = {**defaults["preferences"], **result["preferences"]}
     for section, fields in ROW_FIELDS.items():
-        if section != "industries":
-            result[section] = [{**dict.fromkeys(fields, ""), **row} for row in result[section]]
-    for row, source in zip(result["education"], profile.get("education", [])):
-        _read_legacy_gpa(row, source)
-    for row in result["authorizations"]:
-        _normalize_immigration(row)
-    result["industries"] = role_preferences(result)
+        blank = {key: [] if key in ("levels", "clearances") else "" for key in fields}
+        result[section] = [{**blank, **row} for row in result[section]]
     return result
-
-
-def _current_fields(profile):
-    """Copy saved data without reusing retired free-text answers or their evidence IDs."""
-    result = copy.deepcopy(profile)
-    result.get("preferences", {}).pop("application_answers", None)
-    if "facts" in result:
-        result["facts"] = [fact for fact in result["facts"]
-                           if not fact["id"].startswith("preferences.application_answers.")]
-    return result
-
-
-def _split_race(preferences):
-    """Read an older "Race - Ethnicity" answer as two fields; an answer without the dash stays a race."""
-    race = preferences.get("race")
-    if "ethnicity" in preferences or not isinstance(race, str):
-        return preferences
-    race, _, ethnicity = (part.strip() for part in race.partition(" - "))
-    return {**preferences, "race": race, "ethnicity": ethnicity}
-
-
-def _read_legacy_gpa(row, source):
-    """Split only an explicitly written numeric ratio when no separate scale was saved."""
-    if "gpa_scale" in source or not isinstance(source.get("gpa"), str):
-        return
-    number = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))"
-    match = re.fullmatch(r"\s*" + number + r"\s*/\s*" + number + r"\s*", source["gpa"])
-    if match:
-        row["gpa"], row["gpa_scale"] = match.groups()
-
-
-def role_preferences(profile):
-    """Keep each role's sought levels attached while reading legacy global preferences losslessly."""
-    legacy = profile.get("preferences", {}).get("levels", [])
-    rows = profile.get("industries", [])
-    if not rows and legacy:
-        rows = [{"name": "", "years": "", "levels": legacy}]
-    return [{"name": row.get("name", ""), "years": row.get("years", ""),
-             "levels": copy.deepcopy(row.get("levels", legacy))} for row in rows]
 
 
 def with_roles(profile, roles):
@@ -106,75 +59,54 @@ def with_roles(profile, roles):
     result["preferences"] = {**profile["preferences"], "levels": list(dict.fromkeys(level for role in roles for level in role["levels"]))}
     result["facts"] = [fact for fact in profile.get("facts", []) if fact["kind"] != "industries"]
     if profile["confirmed"]:
-        result["facts"] += [fact for fact in facts_for(result) if fact["kind"] == "industries"]
+        result["facts"].extend(_row_facts("industries", result["industries"]))
+        # Older chat evidence can contain industry facts as well.
+        result["facts"].extend(copy.deepcopy(fact) for fact in profile.get("chat_evidence", []) if fact["kind"] == "industries")
     return result
 
 
-def text(value, limit=10000):
-    """Reject structured or excessive input at the local API boundary."""
-    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
-        raise ValueError("Profile fields must contain plain text.")
-    result = str(value).strip()
-    if len(result) > limit:
-        raise ValueError(f"A profile field exceeds {limit} characters.")
-    return result
-
-
-def validate_profile(raw, previous):
-    """Normalize user input and discard client-supplied claims of fact confirmation."""
+def _profile_fields(raw):
+    """Normalize the profile identity and bound the fields in each repeated section."""
     if not isinstance(raw, dict) or not isinstance(raw.get("identity", {}), dict) or not isinstance(raw.get("preferences", {}), dict):
         raise ValueError("Profile identity and preferences must be objects.")
-    result = empty_profile()
-    if not isinstance(raw.get("identity", {}).get("postal_code", ""), str):
+    identity = raw.get("identity", {})
+    if not isinstance(identity.get("postal_code", ""), str):
         raise ValueError("Postal code must be text, preserving any letters and leading zeros.")
-    for key in result["identity"]:
-        result["identity"][key] = text(raw.get("identity", {}).get(key, ""), 500)
+    result = empty_profile()
+    result["identity"] = {key: text(identity.get(key, ""), 500) for key in result["identity"]}
     for section, fields in ROW_FIELDS.items():
         rows = raw.get(section, [])
         if not isinstance(rows, list) or len(rows) > 100 or any(not isinstance(row, dict) for row in rows):
             raise ValueError(f"Invalid {section} rows.")
-        result[section] = [{key: _string_list(row.get(key, raw.get("preferences", {}).get("levels", [])))
-                           if key == "levels" else _string_list(row.get(key) or []) if key == "clearances"
-                           else text(row.get(key, "")) for key in fields} for row in rows]
-    result["test_scores"] = _test_scores(raw.get("test_scores", previous.get("test_scores", {})))
+        result[section] = [{key: _string_list(row.get(key, [])) if key == "levels" else _string_list(row.get(key) or [])
+                            if key == "clearances" else text(row.get(key, "")) for key in fields} for row in rows]
+    return result
+
+
+def validate_profile(raw, previous, transcript_ids=()):
+    """Normalize user input and discard client-supplied claims of fact confirmation."""
+    result = _profile_fields(raw)
+    result["test_scores"] = test_scores(raw.get("test_scores", {}))
     result["skills"] = _string_list(raw.get("skills", []))
-    preferences = {**{key: previous.get("preferences", {}).get(key, default) for key, default in
-                      (("veteran_service", "unknown"), ("age_18_or_older", "unknown"),
-                       ("disciplinary_action", "unknown"), ("relative_companies", []), ("minimum_salary", ""))},
-                   **_split_race(raw.get("preferences", {}))}
-    result["preferences"] = _profile_preferences(preferences, result["industries"])
+    result["preferences"] = _profile_preferences(raw.get("preferences", {}), result["industries"])
+    if result["identity"]["country"].upper() != "US":  # A state names a US licence only.
+        result["preferences"]["drivers_license_state"] = ""
     _normalize_phone(result["identity"])
-    _normalize_authorizations(result, raw)
+    _normalize_authorizations(result)
     _validate_rows(result)
     result["confirmed"] = raw.get("confirmed") is True
     if result["confirmed"] and not all(result["identity"][key] for key in ("legal_name", "email")):
         raise ValueError("Legal name and email are required before confirming your profile.")
     result["revision"] = previous.get("revision", 0) + 1
-    result["transcript_id"] = previous.get("transcript_id")
+    validate_schools(result, previous, transcript_ids)
     result["chat_evidence"] = copy.deepcopy(previous.get("chat_evidence", []))
     result["facts"] = facts_for(result) if result["confirmed"] else []
     return result
 
 
-def _test_scores(raw):
-    """Accept a score within the test's range, "Did not take", or blank, which means the same."""
-    if not isinstance(raw, dict):
-        raise ValueError("Test scores must be an object.")
-    result = {}
-    for key, (label, low, high) in TEST_SCORES.items():
-        value = text(raw.get(key, ""), 50)
-        if value.casefold() == "did not take":
-            value = "Did not take"
-        elif value and not (re.fullmatch(r"[0-9]{1,4}", value) and low <= int(value) <= high):
-            raise ValueError(f"Enter a {label} score from {low} to {high}, or leave it blank if you did not take the test.")
-        result[key] = value
-    return result
-
-
 def _profile_preferences(pref, industries):
     """Preserve explicit optional disclosures without deriving any answer from other facts."""
-    legacy = _string_list(pref.get("levels", []))
-    result = {"levels": list(dict.fromkeys(level for row in industries for level in row["levels"])) if industries else legacy}
+    result = {"levels": list(dict.fromkeys(level for row in industries for level in row["levels"]))}
     for key in ("disability", "veteran", "veteran_service", "hispanic"):
         value = pref.get(key, "unknown")
         if value not in DISCLOSURES:
@@ -182,24 +114,39 @@ def _profile_preferences(pref, industries):
         result[key] = value
     if result["veteran_service"] == "no" and result["veteran"] == "yes":
         raise ValueError("Review veteran status and protected veteran status. These answers conflict.")
-    for key in ("race", "ethnicity", "gender"):
+    for key in ("race", "ethnicity", "gender", "pronouns"):
         result[key] = text(pref.get(key, ""), 200)
     if result["race"] in ("", "decline"):
         result["ethnicity"] = ""
-    for key, label in (("age_18_or_older", "age 18 or older"), ("disciplinary_action", "disciplinary action")):
+    for key, label in (("age_18_or_older", "age 18 or older"), ("disciplinary_action", "disciplinary action"),
+                       ("drivers_license", "a valid driver's license"), ("willing_to_relocate", "willing to relocate")):
         value = pref.get(key, "unknown")
         if value not in ("unknown", "yes", "no"):
             raise ValueError(f"Choose Yes or No for {label}, or leave it unanswered.")
         result[key] = value
+    state = text(pref.get("drivers_license_state", ""), 50)
+    result["drivers_license_state"] = state if result["drivers_license"] == "yes" else ""
+    kind = pref.get("disciplinary_kind", "")
+    if kind not in DISCIPLINARY_KINDS:
+        raise ValueError("Choose Academic, Workplace or Both for the disciplinary action, or leave it unanswered.")
+    result["disciplinary_kind"] = kind if result["disciplinary_action"] == "yes" else ""
     companies = pref.get("relative_companies", [])
     if not isinstance(companies, list) or any(not isinstance(name, str) for name in companies):
         raise ValueError("Enter company names as a list of text values.")
     result["relative_companies"] = _string_list(companies)
+    result["minimum_salary"], result["minimum_salary_currency"] = _salary(pref)
+    return result
+
+
+def _salary(pref):
+    """Normalize a whole annual amount and its currency, preserving a blank minimum."""
     salary = re.sub(r"[,\s$]", "", text(pref.get("minimum_salary", ""), 50))
     if salary and not (re.fullmatch(r"[0-9]{1,9}", salary) and int(salary)):
         raise ValueError("Enter your minimum desired salary as a whole yearly amount, such as 80,000, or leave it blank.")
-    result["minimum_salary"] = salary.lstrip("0")
-    return result
+    currency = pref.get("minimum_salary_currency") or "USD"
+    if currency not in SALARY_CURRENCIES:
+        raise ValueError("Choose a listed currency for your minimum desired salary.")
+    return salary.lstrip("0"), currency
 
 
 def _normalize_phone(identity):
@@ -215,16 +162,13 @@ def _normalize_phone(identity):
         identity["phone"] = phone[len(code):].lstrip()
 
 
-def _normalize_authorizations(profile, raw):
+def _normalize_authorizations(profile):
     """Preserve explicit legal permission while storing sponsorship independently."""
-    legacy = {"authorized_no_sponsor": "no", "authorized_need_sponsor": "yes"}
-    for row, source in zip(profile["authorizations"], raw.get("authorizations", [])):
-        if "sponsorship_required" not in source:
-            row["sponsorship_required"] = legacy.get(row["status"], "")
+    for row in profile["authorizations"]:
         if row["sponsorship_required"] not in {"", "yes", "no"}:
             raise ValueError("Choose Yes or No for sponsorship.")
         row["status"] = row["status"] or "unknown"
-        if row["status"] in legacy and row["sponsorship_required"]:
+        if row["status"] in {"authorized_no_sponsor", "authorized_need_sponsor"} and row["sponsorship_required"]:
             row["status"] = "authorized_need_sponsor" if row["sponsorship_required"] == "yes" else "authorized_no_sponsor"
         _normalize_immigration(row)
 
@@ -252,7 +196,8 @@ def _string_list(values):
     """Keep unique human-entered skills and seniority selections."""
     if not isinstance(values, list) or len(values) > 200:
         raise ValueError("Expected a list with at most 200 entries.")
-    return list(dict.fromkeys(text(value, 500) for value in values if text(value, 500)))
+    cleaned = (text(value, 500) for value in values)
+    return list(dict.fromkeys(value for value in cleaned if value))
 
 
 def _validate_rows(profile):
@@ -278,6 +223,17 @@ def _validate_rows(profile):
             raise ValueError("Enter a valid email address for the referral, or leave it blank.")
 
 
+def _row_facts(section, rows):
+    """Keep row numbers stable and exclude internal links and desired job levels from qualifications."""
+    kind = {"experiences": "professional_experience", "skills": "skill", "languages": "language"}.get(section, section)
+    for index, row in enumerate(rows):
+        value = row if isinstance(row, str) else "; ".join(
+            f"{key}: {', '.join(item) if isinstance(item, list) else item}" for key, item in row.items()
+            if item and key not in {"levels", "school_id", "transcript_id"})
+        if value:
+            yield {"id": f"{section}.{index}", "text": value, "kind": kind, "confirmed": True}
+
+
 def facts_for(profile):
     """Give stable source IDs to confirmed facts for model citations and audit."""
     facts = []
@@ -285,11 +241,7 @@ def facts_for(profile):
         if value:
             facts.append({"id": f"identity.{key}", "text": value, "kind": "identity", "confirmed": True})
     for section in ["education", "experiences", "projects", "skills", "languages", "industries", "authorizations", "websites"]:
-        kind = {"experiences": "professional_experience", "education": "education", "skills": "skill", "languages": "language"}.get(section, section)
-        for index, row in enumerate(profile.get(section, [])):
-            value = row if isinstance(row, str) else "; ".join(f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in row.items() if v and k != "levels")
-            if value:
-                facts.append({"id": f"{section}.{index}", "text": value, "kind": kind, "confirmed": True})
+        facts.extend(_row_facts(section, profile.get(section, [])))
     for key in DISCLOSURE_FIELDS:
         value = profile["preferences"].get(key, "unknown")
         if value not in {"", "unknown"}:
@@ -298,28 +250,25 @@ def facts_for(profile):
     if age in ("yes", "no"):
         facts.append({"id": "preferences.age_18_or_older", "text": "18 years or older: " + age,
                       "kind": "application_answer", "confirmed": True})
+    license_, state = profile["preferences"].get("drivers_license", "unknown"), profile["preferences"].get("drivers_license_state", "")
+    if license_ in ("yes", "no"):
+        issued = f" (issued by {state})" if license_ == "yes" and state else ""
+        facts.append({"id": "preferences.drivers_license", "text": f"Valid driver's license: {license_}{issued}",
+                      "kind": "application_answer", "confirmed": True})
+    relocate = profile["preferences"].get("willing_to_relocate", "unknown")
+    if relocate in ("yes", "no"):
+        # The user decided that relocating always comes with a Yes to needing relocation assistance.
+        help_ = "; needs relocation assistance: yes" if relocate == "yes" else ""
+        facts.append({"id": "preferences.willing_to_relocate", "text": f"Willing to relocate: {relocate}{help_}",
+                      "kind": "application_answer", "confirmed": True})
     facts.extend(copy.deepcopy(profile.get("chat_evidence", [])))
     return facts
 
 
-def public_job_url(url):
-    """Keep remote job pages away from local services and embedded credentials."""
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Enter a public HTTP or HTTPS job URL without credentials.")
-    try:
-        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or 443)
-    except (socket.gaierror, ValueError) as exc:
-        raise ValueError("The job website could not be resolved.") from exc
-    if any(not ipaddress.ip_address(address[4][0]).is_global for address in addresses):
-        raise ValueError("Job links must point to a public website, not a local network address.")
-    return url
-
-
 def model_profile(profile):
     """Omit voluntary sensitive disclosures from document generation and job screening."""
-    result = _current_fields(profile)
-    for key in (*DISCLOSURE_FIELDS, "relative_companies"):
+    result = copy.deepcopy(profile)
+    for key in (*DISCLOSURE_FIELDS, "relative_companies", "disciplinary_kind"):
         result["preferences"].pop(key, None)
     result.pop("referrals", None)
     result["facts"] = [fact for fact in result["facts"] if fact["kind"] != "disclosure"]

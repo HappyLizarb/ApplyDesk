@@ -25,11 +25,14 @@ class McpHelperTests(AgentServerFixture):
         tools = self.run_client(build_server(self.connection), lambda client: client.list_tools()).tools
         self.assertEqual([tool.name for tool in tools], list(AGENT_DEFINITIONS))
         self.assertTrue(all(tool.input_schema["additionalProperties"] is False for tool in tools))
+        schema = next(tool.input_schema for tool in tools if tool.name == "read_document")
+        self.assertEqual(schema["required"], ["document_id"])
         self.assertEqual({tool.name for tool in tools if tool.annotations.read_only_hint}, READ_ONLY_TOOLS)
 
     def test_instructions_and_data_folder_suit_any_agent(self):
         """Some agents read only 512 characters, and some pass ${VARIABLES} through unexpanded."""
         self.assertLessEqual(len(INSTRUCTIONS.split("\n\n")[0]), 512)
+        self.assertIn("Never write or send email", INSTRUCTIONS)
         result = subprocess.run([sys.executable, "-m", "applydesk.mcp_helper", "--data-dir", "${APPLYDESK_DATA_DIR:-}"],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         self.assertEqual((result.returncode, result.stdout), (2, ""))

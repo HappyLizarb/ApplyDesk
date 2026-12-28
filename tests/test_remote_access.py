@@ -31,7 +31,8 @@ class RemoteAccessTests(AgentServerFixture):
 
     def test_nothing_is_served_without_the_launch_token(self):
         for path in ("/", "/app.js", "/api/state", "/api/profile/export", "/asset/x/y.pdf", "/start", "/start?token=wrong",
-                     "/start?token=%C3%A9", "/../passwords.json"):
+                     "/start?token=%C3%A9", "/../passwords.json", "/oauth/google/start", "/oauth/google/callback",
+                     "/oauth/google/callback?state=guess&code=guess", "/oauth-done.js"):
             status, headers, body = self.request("GET", path)
             self.assertEqual(status, 403, path)
             self.assertNotIn("Access-Control-Allow-Origin", headers)

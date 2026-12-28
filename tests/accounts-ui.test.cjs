@@ -17,6 +17,10 @@ async function accountChecks(page,fixture) {
   const rows=page.locator('[data-account]');
   assert.equal(await rows.count(),2);
   assert.equal(await page.getByRole('heading',{name:'Example & <Co>'}).count(),1);
+  // The company name is the link to the employer's sign-in site; its address is not written out as well.
+  assert.equal(await rows.nth(0).getByRole('link',{name:'Example & <Co>'}).getAttribute('href'),'https://careers.example.test');
+  assert.equal(await rows.nth(0).locator('a').count(),1);
+  assert.equal(await rows.nth(0).getByText('careers.example.test').count(),0);
   assert.equal(await rows.nth(1).getByText('No password saved').count(),1);
   await page.waitForFunction(()=>document.querySelector('[data-password]').textContent==='synthetic-<one>');
   await page.getByRole('button',{name:'Edit Example & <Co> account'}).click();
@@ -45,9 +49,12 @@ async function dialogChecks(page) {
   await dialog.locator('.close').click();
 }
 
+// Two controls that share no area are both fully visible and clickable.
+const apart=(a,b)=>a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y;
+
 // The choice survives a reload, and the page uses the freed space without covering its heading.
 async function sidebarChecks(page) {
-  const toggle=page.locator('#toggle-sidebar'),sidebar=page.locator('#sidebar');
+  const toggle=page.locator('#toggle-sidebar'),theme=page.locator('#toggle-theme'),sidebar=page.locator('#sidebar');
   for(const width of [1440,900,390])for(const view of ['accounts','applications']){
     await page.setViewportSize({width,height:800});await page.goto(origin+'/#'+view);
     await page.emulateMedia({colorScheme:view==='accounts'?'dark':'light'});
@@ -57,17 +64,22 @@ async function sidebarChecks(page) {
     await page.reload();
     await page.locator('.page-head').waitFor();
     assert.equal(await sidebar.isVisible(),false);
-    const button=await toggle.boundingBox(),main=await page.locator('main').boundingBox();
+    const button=await toggle.boundingBox(),beside=await theme.boundingBox(),main=await page.locator('main').boundingBox();
     const heading=await page.locator('.page-head').evaluate(node=>{
       const range=document.createRange();range.selectNodeContents(node);return range.getBoundingClientRect().x;});
     assert.ok(main.x===0&&Math.abs(main.width-width)<=16,`Page fills the window: ${view} ${width}`);
-    assert.ok(heading>=button.x+button.width,`Heading clears the button: ${view} ${width}`);
+    assert.ok(heading>=button.x+button.width&&heading>=beside.x+beside.width,`Heading clears both buttons: ${view} ${width}`);
+    assert.ok(apart(button,beside),`Theme button clears the hidden sidebar's toggle: ${view} ${width}`);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await screenshot(page,`sidebar-hidden-${view}-${width}.png`);
     await page.getByRole('button',{name:'Show sidebar'}).click();
     assert.equal(await sidebar.isVisible(),true);
     const shown=await toggle.boundingBox(),nav=await page.locator('nav').boundingBox();
     assert.ok(shown.x+shown.width<=nav.x||shown.y+shown.height<=nav.y||shown.x>=nav.x,'Toggle stays in the sidebar');
+    // The navigation's own box spans the empty top of the sidebar, so the theme button is measured against its buttons.
+    const corner=await theme.boundingBox(),links=await page.locator('nav button').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
+    assert.ok(apart(corner,shown),`Theme button clears the sidebar toggle: ${view} ${width}`);
+    assert.ok(links.length===3&&links.every(link=>apart(corner,link)),`Theme button clears the navigation: ${view} ${width}`);
   }
 }
 

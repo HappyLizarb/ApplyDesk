@@ -26,7 +26,7 @@ class MemorySecrets:
 
     def set(self, key, value):
         if self.fail_write:
-            raise RuntimeError("Synthetic Keychain failure")
+            raise RuntimeError("Synthetic secret store failure")
         self.writes.append(key)
         self.values[key] = value
 
@@ -35,7 +35,7 @@ class MemorySecrets:
 
 
 class EmployerAccountFixture(unittest.TestCase):
-    """Provide isolated employer records, a keychain and login forms for account tests."""
+    """Provide isolated employer records, a secret store and login forms for account tests."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="applydesk-employer-test-")
@@ -165,43 +165,11 @@ class EmployerAccountTests(EmployerAccountFixture):
             self.saved_account(account_origin="https://new.example.test", password="")
         self.assertEqual(self.accounts.display(self.first)["account_origin"], self.origin)
 
-    def test_consistent_legacy_credentials_are_reused_across_roles(self):
-        self.store.job(self.first["id"], account="avery@example.test", account_origin=self.origin, has_password=True)
-        self.secrets.set("account:" + self.first["id"], "synthetic-legacy")
-        self.accounts.credentials(self.first, self.origin, self.realm, "login")
-        actual = self.accounts.credentials(self.second, self.origin, self.realm, "login")
-        self.assertEqual(actual, ("avery@example.test", "synthetic-legacy"))
-        with self.assertRaises(ValueError):
-            self.accounts.credentials(self.second, self.origin, self.realm, "create_account")
-
-    def test_conflicting_legacy_accounts_require_manual_resolution(self):
-        for job, account in ((self.first, "first@example.test"), (self.second, "second@example.test")):
-            self.store.job(job["id"], account=account, account_origin=self.origin, has_password=True)
-            self.secrets.set("account:" + job["id"], "synthetic-legacy")
-        with self.assertRaises(ValueError):
-            self.accounts.credentials(self.second, self.origin, self.realm, "login")
-        self.assertEqual(self.store.all("employer_account"), [])
-
     def test_unknown_employer_cannot_reserve_signup(self):
         unknown = self.job("unknown-role", "")
         with self.assertRaises(ValueError):
             self.accounts.credentials(unknown, self.origin, self.realm, "create_account")
         self.assertEqual(self.secrets.writes, [])
-
-    def test_conflicting_legacy_passwords_are_not_silently_merged(self):
-        for job, password in ((self.first, "synthetic-one"), (self.second, "synthetic-two")):
-            self.store.job(job["id"], account="avery@example.test", account_origin=self.origin, has_password=True)
-            self.secrets.set("account:" + job["id"], password)
-        with self.assertRaises(ValueError):
-            self.accounts.credentials(self.first, self.origin, self.realm, "login")
-        self.assertEqual(self.store.all("employer_account"), [])
-
-    def test_legacy_account_without_origin_cannot_authorize_signup(self):
-        self.store.job(self.first["id"], account="avery@example.test", has_password=True)
-        self.secrets.set("account:" + self.first["id"], "synthetic-unbound")
-        with self.assertRaises(ValueError):
-            self.accounts.credentials(self.second, self.origin, self.realm, "create_account")
-        self.assertEqual(self.store.all("employer_account"), [])
 
 
 if __name__ == "__main__":

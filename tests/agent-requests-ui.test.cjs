@@ -60,7 +60,7 @@ async function findJobsChecks(page,fixture) {
   assert.equal(fixture.writes.length,before,'Copying never posts a request to ApplyDesk');
 }
 
-// Job details copy one apply request with fallbacks, and stay disabled for finished applications.
+// Job details copy one apply request with fallbacks, and stay disabled for submitted applications.
 async function applyRequestChecks(page,fixture) {
   fixture.data=workspace();fixture.data.jobs[0].status='new';
   fixture.data.jobs.push({...fixture.data.jobs[0],id:'unnamed',title:'',company:''});
@@ -75,7 +75,7 @@ async function applyRequestChecks(page,fixture) {
   await page.locator('[data-detail="unnamed"]').dispatchEvent('click');await copy.click();
   assert.deepEqual(await copiedAfter(page,2),['Apply to Publishing Assistant at Example (job job).',
     'Apply to this job at this employer (job unnamed).']);
-  for(const change of [{status:'submitted'},{manual_status:'submitted'},{manual_status:'skipped'}]){
+  for(const change of [{status:'submitted'},{manual_status:'submitted'}]){
     Object.assign(fixture.data.jobs[0],{status:'new',manual_status:null},change);
     await refresh(page);await page.click('[data-detail="job"]');
     assert.equal(await copy.isDisabled(),true,JSON.stringify(change));

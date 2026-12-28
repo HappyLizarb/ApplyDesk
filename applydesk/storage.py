@@ -31,8 +31,6 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id))")
         self.db.commit()
-        for job in self.all("job"):
-            self.put("job", job["id"], job)
 
     def get(self, kind, record_id, default=None):
         """Load a detached JSON value so callers cannot mutate stored records accidentally."""
@@ -43,16 +41,12 @@ class Store:
     def put(self, kind, record_id, value):
         """Commit a complete record atomically."""
         if kind == "job":
-            # Explicit raw captures may include employer evidence beyond the platform posting.
-            source = value.get("recommendation_source")
-            source_text = source.get("description") if isinstance(source, dict) else None
+            # The description the agent captured comes first; a row imported from a job platform falls back on that posting.
+            source_text = (value.get("recommendation_source") or {}).get("description")
             captured = value.get("details_origin") == "captured"
-            summary = (not source_text and not captured and value.get("details")
-                       and value.get("details") == (value.get("analysis") or {}).get("details"))
             description = value.get("details", "") if captured else source_text or value.get("details", "")
-            origin = "summary" if summary else "captured" if captured else "source" if source_text else "unknown"
-            value = {**value, "details_origin": origin,
-                     **parse_job_details("" if summary else description)}
+            origin = "captured" if captured else "source" if source_text else "unknown"
+            value = {**value, "details_origin": origin, **parse_job_details(description)}
         with self.lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO records VALUES (?,?,?)", (kind, record_id, json.dumps(value)))
         return value
@@ -69,27 +63,21 @@ class Store:
             cursor = self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, record_id))
             return cursor.rowcount
 
-    def delete_matching(self, kind, field, value):
-        """Remove related cache records while preserving unrelated entries of the same kind."""
-        with self.lock, self.db:
-            rows = self.db.execute("SELECT id, data FROM records WHERE kind=?", (kind,)).fetchall()
-            ids = [(kind, identity) for identity, raw in rows if json.loads(raw).get(field) == value]
-            self.db.executemany("DELETE FROM records WHERE kind=? AND id=?", ids)
-            return len(ids)
-
-    def job(self, record_id, **changes):
-        """Update one job under a lock, preserving concurrent progress messages."""
+    def job(self, record_id, *, event=None, **changes):
+        """Save a job change and its optional progress message in the same write."""
         with self.lock:
             job = self.get("job", record_id)
             if not job:
                 raise ValueError("Application not found.")
-            job.update(changes, updated_at=now())
+            stamp = now()
+            if event is not None:
+                job.update(history=_logged(job, event, stamp), progress=event)
+            job.update(changes, updated_at=stamp)
             return self.put("job", record_id, job)
 
     def set_board_status(self, data):
         """Record a manual tracker edit without changing the employer receipt or submission attempt."""
-        labels = {"new": "Not started", "draft": "Draft", "needs_review": "Needs input",
-                  "submitted": "Submitted", "skipped": "Skipped"}
+        labels = {"new": "Not started", "needs_review": "Needs input", "submitted": "Submitted"}
         if set(data) != {"id", "status", "previous"} or not all(isinstance(value, str) for value in data.values()) or data["status"] not in labels:
             raise ValueError("Choose an available application status.")
         with self.lock:
@@ -97,7 +85,7 @@ class Store:
             if not job or job.get("removed_at"):
                 raise ValueError("This application is no longer on the board.")
             if job["status"] in {"preparing", "submitting"} or any(
-                    run.get("status") == "running" and run.get("current_job") == job["id"] for run in self.all("application_run")):
+                    run.get("status") == "running" and job["id"] in (run.get("in_progress") or {}) for run in self.all("application_run")):
                 raise ValueError("This application is in progress. Change its status when the agent finishes.")
             current = job.get("manual_status") or job["status"]
             if current != data["previous"] and current != data["status"]:
@@ -106,16 +94,16 @@ class Store:
                 self.job(job["id"], manual_status=data["status"], history=_logged(job, "Manually marked " + labels[data["status"]] + "."))
             return {"id": job["id"], "manual_status": data["status"]}
 
-    def begin_preparation(self, job_id):
-        """Claim the current row only when its latest user decision permits another preparation."""
+    def begin_preparation(self, job_id, *, resume_id=None):
+        """Check the latest tracker decision and claim the row with the selected resume in one write."""
         with self.lock:
             job = self.get("job", job_id)
             if not job or job.get("removed_at") or job["status"] == "submitted":
                 raise ValueError("Choose an application that has not been removed or submitted.")
-            if job.get("manual_status") in {"submitted", "skipped"}:
-                raise ValueError("This application has been manually marked Submitted or Skipped.")
-            self.job(job_id, status="preparing", exceptions=[], manual_status=None)
-            return job
+            if job.get("manual_status") == "submitted":
+                raise ValueError("This application has been manually marked Submitted.")
+            selection = {"resume_id": resume_id, "event": "Your agent started this application."} if resume_id else {}
+            return self.job(job_id, status="preparing", exceptions=[], manual_status=None, **selection)
 
     def remove_jobs(self, ids):
         """Retain selected records as import exclusions in one atomic transaction."""
@@ -140,11 +128,6 @@ class Store:
                "cover_id": None, "cover_state": "not_checked", "account": "",
                "created_at": now(), "updated_at": now(), "history": []}
         return self.put("job", job_id, job)
-
-    def event(self, job_id, message):
-        """Record concise progress without storing page contents or credentials in logs."""
-        with self.lock:
-            return self.job(job_id, history=_logged(self.get("job", job_id), message), progress=message)
 
     def release_unissued(self, job_id, key, permit, message):
         """Return the slot when the employer's form visibly refused the click; the refusal stays on record."""

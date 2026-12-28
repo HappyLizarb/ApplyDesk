@@ -2,11 +2,14 @@
 const currencyCodes = 'USD EUR GBP CAD AUD NZD CHF SGD HKD JPY CNY RMB INR KRW TWD SEK NOK DKK ISK PLN CZK HUF RON BGN TRY ILS AED SAR QAR EGP ZAR NGN KES MAD BRL MXN ARS CLP COP PEN THB VND IDR MYR PHP UAH PKR BDT LKR';
 const symbolCodes = {'US$':'USD','CA$':'CAD','C$':'CAD','A$':'AUD','AU$':'AUD','NZ$':'NZD','S$':'SGD','HK$':'HKD','NT$':'TWD','MX$':'MXN','R$':'BRL',
   '€':'EUR','£':'GBP','₹':'INR',RS:'INR','₩':'KRW','원':'KRW',RMB:'CNY','元':'CNY','円':'JPY','₪':'ILS','₺':'TRY','₫':'VND','฿':'THB','₱':'PHP','₦':'NGN','₴':'UAH','ZŁ':'PLN','KČ':'CZK',RM:'MYR',RP:'IDR'};
-const code = `(?<![a-z])(?:${currencyCodes.replaceAll(' ', '|')})(?![a-z])`;
+const currencies = new Set(currencyCodes.split(' '));
+const currencyPattern = currencyCodes.replaceAll(' ', '|');
+const code = `(?<![a-z])(?:${currencyPattern})(?![a-z])`;
 const before = `(?:(?<![a-z])(?:US|CA|C|AU|A|NZ|S|HK|NT|MX|R)\\$|[$€£¥₹₩₪₺₫฿₱₦₴]|${code}|(?<![a-z])(?:RM|Rp|Rs|kr)\\.?(?=\\s?\\d))(?:\\s?[$€£¥₹])?`;
-const after = `(?:[$€£¥₹₩₪₺₫฿₱₦₴](?!\\s*\\d)|(?:${currencyCodes.replaceAll(' ', '|')}|zł|Kč|kr|円|元|원)(?![a-z]))`;
+const after = `(?:[$€£¥₹₩₪₺₫฿₱₦₴](?!\\s*\\d)|(?:${currencyPattern}|zł|Kč|kr|円|元|원)(?![a-z]))`;
 const numberPattern = "(?:\\d{1,3}(?:[ \\u00a0\\u202f'’]\\d{3}){1,4}(?!\\d|[.,]\\d{3})(?:[.,]\\d{1,2}(?!\\d))?|\\d{1,12}(?:,\\d{1,6}){0,5}(?:\\.\\d{1,6}){0,4}(?:,\\d{1,2}(?!\\d))?)(?!\\d|[.,]\\d)";
 const scalePattern = '(?:thousand|million|billion|lakhs?|lacs?|crores?|lpa|bn|[kmb万萬만])';
+const scaleSuffix = new RegExp(scalePattern + '$', 'i');
 const amountPattern = `${numberPattern}(?:\\s{0,4}${scalePattern}(?![a-z]))?`;
 const ratePattern = '(?:/\\s{0,4}(?:hr|hour|yr|year|mo|month|wk|week)\\b|(?:per|an?) (?:hour|year|month|week)\\b|per annum\\b|p\\.\\s?a\\.)';
 const moneyPattern = new RegExp(`(?<currency>${before})?\\s{0,4}(?<![\\d.,])(?<low>${amountPattern})(?:\\s{0,4}(?<lowCurrency>${after}))?(?:\\s{0,4}(?<lowPeriod>${ratePattern}))?(?:\\s{0,4}(?:[-–—~〜～]|to|bis|à)\\s{0,4}(?<highCurrency>${before})?\\s{0,4}(?<high>${amountPattern})(?:\\s{0,4}(?<suffixCurrency>${after}))?(?:\\s{0,4}(?<highPeriod>${ratePattern}))?)?`, 'gi');
@@ -25,7 +28,7 @@ function currencyOf(...marks) {
   const written = marks.filter(Boolean).map(mark => mark.toUpperCase());
   for (const mark of written) {
     const named = mark.match(/[A-Z]{3}/)?.[0] || mark.replace(/[.\s]/g, '');
-    const known = symbolCodes[named] || (currencyCodes.split(' ').includes(named) ? named : '');
+    const known = symbolCodes[named] || (currencies.has(named) ? named : '');
     if (known) return known;
   }
   return written[0]?.includes('KR') ? 'kr' : written[0] || '';
@@ -56,23 +59,17 @@ function amountLabel(value, currency) {
 }
 
 // Never borrow a period from another amount or sentence.
-function payPeriod(block, matches, index) {
-  const match = matches[index], next = matches[index + 1];
-  const after = block.slice(match.index + match[0].length, next?.index).split(/[;]|\.\s/)[0];
-  const explicit = match.groups.lowPeriod || match.groups.highPeriod || '';
-  const candidates = periods.filter(([,pattern]) => pattern.test(explicit || leadingText(block, matches, index) + ' ' + match[0] + ' ' + after));
+function payPeriod(block, match, next, leading) {
+  const explicit = match.groups.lowPeriod || match.groups.highPeriod;
+  const trailing = block.slice(match.index + match[0].length, next?.index).split(/;|\.\s/)[0];
+  const context = explicit || `${leading} ${match[0]} ${trailing}`;
+  const candidates = periods.filter(([,pattern]) => pattern.test(context));
   return candidates.length === 1 ? '/' + candidates[0][0] : '';
-}
-
-// The words before an amount in its own sentence.
-function leadingText(block, matches, index) {
-  const previous = matches[index - 1];
-  return block.slice(previous ? previous.index + previous[0].length : 0, matches[index].index).split(/[;]|\.\s/).at(-1);
 }
 
 // Shared shorthand in "$80–100k" applies to both bounds.
 function rangeLabel(groups, currency, period) {
-  const high = groups.high?.trim(), suffix = high?.match(new RegExp(scalePattern + '$', 'i'))?.[0];
+  const high = groups.high?.trim(), suffix = high?.match(scaleSuffix)?.[0];
   const low = suffix && /^\d{1,3}(?:\.\d+)?$/.test(groups.low.trim()) ? groups.low.trim() + suffix : groups.low.trim();
   const first = amountLabel(low, currency), last = high ? amountLabel(high, currency) : first;
   const leftPeriod = groups.lowPeriod && groups.highPeriod && groups.lowPeriod !== groups.highPeriod;
@@ -89,12 +86,14 @@ function compactPay(source) {
     const {low, high, currency, lowCurrency, highCurrency, suffixCurrency} = match.groups;
     const indian = /(?:lakhs?|lacs?|lpa|crores?)$/i.test(high || low) ? 'INR' : '';
     const unit = currencyOf(currency, lowCurrency, highCurrency, suffixCurrency) || indian;
-    if (/(?:billion|bn|b)$/i.test(high || low) || businessAmount.test(leadingText(block, matches, index))) continue;
+    const previous = matches[index - 1];
+    const leading = block.slice(previous ? previous.index + previous[0].length : 0, match.index).split(/;|\.\s/).at(-1);
+    if (/(?:billion|bn|b)$/i.test(high || low) || businessAmount.test(leading)) continue;
     if (!unit && (!high || /^(?:19|20)\d{2}$/.test(low.trim()) || !/[,km]|\d{4}/i.test(low))) continue;
     stated = unit || stated;
     const qualifier = block.slice(0, match.index).match(/\b(up to|at least|starting at|from)\s*$/i)?.[1];
     const bound = !high && qualifier ? (/up to/i.test(qualifier) ? '≤' : '≥') : '';
-    labels.push(bound + rangeLabel(match.groups, stated, payPeriod(block, matches, index)));
+    labels.push(bound + rangeLabel(match.groups, stated, payPeriod(block, match, matches[index + 1], leading)));
   }
   return labels.length ? labels : /\bunpaid\b/i.test(block) ? ['Unpaid'] : [];
 }

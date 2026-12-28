@@ -24,9 +24,7 @@ def finish_attempt(workspace, job, attempt, status, receipt):
     """Persist the observed outcome even after cancellation; never erase an attempted submission."""
     attempt.update(status=status, finished_at=now(), receipt=receipt)
     workspace.store.put("submission_attempt", attempt_key(job), attempt)
-    workspace.store.job(job["id"], status=status, submission_receipt=receipt, progress=OUTCOME_MESSAGES[status])
-    workspace.store.event(job["id"], OUTCOME_MESSAGES[status])
-    return {"job_id": job["id"], "status": status, "receipt": receipt}
+    workspace.store.job(job["id"], status=status, submission_receipt=receipt, event=OUTCOME_MESSAGES[status])
 
 
 def reserve_submission(workspace, run, job):
@@ -44,12 +42,3 @@ def reserve_submission(workspace, run, job):
         workspace.store.put("submission_attempt", key, attempt)
         workspace.store.job(job["id"], status="submitting", progress="Submitting once…")
         return attempt
-
-
-def release_submission(workspace, job, quote):
-    """Return the slot when the employer's form visibly refused the click; the release stays on record."""
-    key = attempt_key(job)
-    attempt = workspace.store.get("submission_attempt", key) or {}
-    message = "The employer's form did not send the application: " + quote
-    workspace.store.release_unissued(job["id"], key, attempt.get("id"), message)
-    return message

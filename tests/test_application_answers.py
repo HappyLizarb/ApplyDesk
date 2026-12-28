@@ -65,6 +65,8 @@ class ProfileAnswerScopeTests(unittest.TestCase):
         profile["preferences"]["minimum_salary"] = "104000"
         self.assertIn("104,000 US dollars annually", text())
         self.assertIn("8,666.67 monthly or 50.00 hourly", text())
+        profile["preferences"]["minimum_salary_currency"] = "GBP"
+        self.assertIn("104,000 British pounds annually", text())
 
     def test_job_start_gives_today_and_keeps_private_answers_out(self):
         profile = self.profile()
@@ -82,6 +84,12 @@ class ProfileAnswerScopeTests(unittest.TestCase):
                      "Have you ever supervised an employee who was asked to resign?",
                      "Have you ever been fired from a job for misconduct?")
         self.assertEqual(disciplinary_answer(self.profile(), self.question)["answer"], "yes")
+        # Where it happened travels with a Yes only when the user chose it, and never into the job's other answers.
+        self.assertNotIn("applies_to", disciplinary_answer(self.profile(), self.question))
+        chosen = self.profile()
+        chosen["preferences"]["disciplinary_kind"] = "workplace"
+        self.assertEqual(disciplinary_answer(chosen, self.question)["applies_to"], "workplace")
+        self.assertNotIn("disciplinary_kind", job_profile(chosen, {"company": "Example"})["preferences"])
         for wording in unrelated:
             with self.subTest(wording=wording), self.assertRaisesRegex(ValueError, "does not ask"):
                 disciplinary_answer(self.profile(), wording)
@@ -97,6 +105,13 @@ class ProfileAnswerScopeTests(unittest.TestCase):
                  ("Have you ever been terminated or asked to resign from any job or school for cause?", False, True),
                  ("Have you ever been terminated or asked to resign from any job or school in the last 3 years?", False, True),
                  ("Have you ever been terminated or asked to resign from a job at Example?", False, False),
+                 # The user's No also covers involuntary termination and convictions; a Yes names neither.
+                 ("Have you ever been involuntarily terminated from a previous employer?", False, True),
+                 ("Have you ever been convicted of a felony?", False, True),
+                 ("Have you ever been convicted of a misdemeanor?", False, True),
+                 ("Have you ever been convicted of a felony or misdemeanor?", False, True),
+                 ("Have you ever been arrested?", False, False),
+                 ("Have you ever been convicted of a traffic violation?", False, False),
                  ("Have you ever received any disciplinary action?", False, False),
                  ("Have you ever been disciplined at a school?", False, False),
                  ("Have you ever been terminated or warned at any job or school?", False, False))

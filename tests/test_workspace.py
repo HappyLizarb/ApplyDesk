@@ -1,11 +1,14 @@
 """Workspace and HTTP boundaries exercised without real accounts or API keys."""
 
 import base64
+import json
+import time
 import unittest
 from unittest.mock import patch
 
 from agent_server_helpers import AgentServerFixture
 from applydesk.profile import empty_profile, model_profile
+from test_documents import sample_pdf
 from workspace_fixture import EmptyWorkspace
 
 
@@ -19,9 +22,8 @@ class WorkspaceTests(EmptyWorkspace):
 
     def test_duplicate_url_and_detached_records(self):
         # A repeated user link should reuse its row, and reads cannot mutate storage.
-        with patch("applydesk.workspace.public_job_url", side_effect=lambda url: url):
-            first = self.w.add_job({"url": "https://jobs.example.test/role"})
-            second = self.w.add_job({"url": "https://jobs.example.test/role"})
+        first = self.w.add_job({"url": "https://jobs.example.test/role"})
+        second = self.w.add_job({"url": "https://jobs.example.test/role"})
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(len(self.w.store.all("job")), 1)
         first["status"] = "submitted"
@@ -60,32 +62,79 @@ class WorkspaceTests(EmptyWorkspace):
     def test_transcript_change_flags_filled_forms_and_revision(self):
         # A form filled with the earlier transcript needs a check, without repeating renderer tests.
         profile = self.confirmed_profile()
+        profile = self.w.save_profile({**profile, "education": [{"school_id": "school", "institution": "Example College"}]})
         job = self.w.store.add_job("https://jobs.example.test/role")
         self.w.store.job(job["id"], status="manual_review")
-        upload = {"filename": "transcript.pdf", "kind": "transcript", "data": base64.b64encode(b"synthetic").decode()}
-        with patch.object(self.w.docs, "import_file", return_value={"id": "transcript-v2"}) as importer:
-            with self.assertRaisesRegex(ValueError, "Unknown document import kind"):  # Resumes come from the file picker.
-                self.w.import_file({**upload, "kind": "resume"})
-            importer.assert_not_called()
+        upload = {"filename": "transcript.pdf", "kind": "transcript", "school_id": "school",
+                  "data": base64.b64encode(b"synthetic").decode()}
+        with patch.object(self.w.docs, "import_file", return_value={"id": "transcript-v2"}):
             self.w.import_file(upload)
         saved = self.w.profile()
-        self.assertEqual(saved["transcript_id"], "transcript-v2")
+        self.assertEqual(saved["education"][0]["transcript_id"], "transcript-v2")
         self.assertEqual(saved["revision"], profile["revision"] + 1)
         self.assertEqual(self.w.store.get("job", job["id"])["status"], "needs_review")
         self.assertIn("transcript changed", self.w.store.get("job", job["id"])["exceptions"][0])
+
+    def test_import_accepts_resumes_and_transcripts_and_refuses_every_other_kind(self):
+        # The importer is replaced, so nothing is rendered; real resume imports are covered with the resume tests.
+        upload = {"filename": "file.pdf", "data": base64.b64encode(b"synthetic").decode()}
+        with patch.object(self.w.docs, "import_file", return_value={"id": "new"}) as importer:
+            for kind in ("profile", "cover_letter", "", None, ["resume"]):
+                with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "Unknown document import kind"):
+                    self.w.import_file({**upload, "kind": kind})
+            with self.assertRaisesRegex(ValueError, "Invalid file upload"):
+                self.w.import_file({**upload, "kind": "resume", "data": "not base64"})
+            importer.assert_not_called()
+            self.assertEqual(self.w.import_file({**upload, "kind": "resume"}), {"id": "new"})
+        importer.assert_called_once_with("file.pdf", b"synthetic", "resume")
+        self.assertEqual(self.w.store.get("resume_library", "main"), [{"document_id": "new", "role": "", "years": "", "levels": []}])
+
+    def test_a_task_shown_as_finished_comes_with_what_it_added(self):
+        # Reading the open run waits for a running import, so a state begun earlier must still show that task running.
+        self.w.tasks["import"] = {"id": "import", "status": "running", "message": "Working…"}
+
+        def finish_meanwhile():
+            self.w.tasks["import"].update(status="done", message="Finished")
+        with patch.object(self.w.agent.runs, "open_run", side_effect=finish_meanwhile):
+            self.assertEqual(self.w.state()["tasks"][0]["status"], "running")
+        self.assertEqual(self.w.state()["tasks"][0]["status"], "done")
 
 
 class HttpBoundaryTests(AgentServerFixture):
     """The app's own window reaches a real loopback server; nothing else is contacted."""
 
-    def test_resume_actions_require_authenticated_explicit_file_selection(self):
+    def test_resume_details_need_the_window_session_and_the_native_picker_route_is_gone(self):
         data = {"document_id": "missing", "role": "", "years": "", "levels": []}
         self.assertEqual(self.window("POST", "/api/resume/details", data, Cookie="")[0], 403)
         self.assertEqual(self.window("POST", "/api/resume/details", data)[0], 400)
-        with patch("applydesk.server.choose_resume") as chooser:
-            self.assertEqual(self.window("POST", "/api/choose-resume", {}, Cookie="")[0], 403)
-            self.assertEqual(self.window("POST", "/api/choose-resume", {"path": "/example/file.pdf"})[0], 400)
-            chooser.assert_not_called()
+        for body in ({}, {"path": "/example/file.pdf"}):
+            self.assertEqual(self.window("POST", "/api/choose-resume", body), (400, {"error": "Unknown action."}))
+
+    def finished(self):
+        """Poll the state as the window does until the background task ends."""
+        for _ in range(600):
+            state = self.window("GET", "/api/state")[1]
+            if all(task["status"] != "running" for task in state["tasks"]):
+                return state
+            time.sleep(.05)
+        self.fail("The background task did not finish.")
+
+    def test_a_resume_uploaded_through_the_window_joins_the_library(self):
+        """The window posts a file's name and bytes; the import runs as the background task named import."""
+        content = sample_pdf()
+        upload = {"filename": "Résumé — Alex.pdf", "kind": "resume", "data": base64.b64encode(content).decode()}
+        self.assertEqual(self.window("POST", "/api/import", upload, Cookie="")[0], 403)
+        self.assertEqual(self.window("POST", "/api/import", upload), (200, {"task": "import"}))
+        state = self.finished()
+        (task,), (resume,) = state["tasks"], state["resumes"]
+        self.assertEqual((task["id"], task["status"], task["result"]["id"]), ("import", "done", resume["id"]))
+        self.assertEqual((resume["filename"], resume["kind"], resume["category"]), (upload["filename"], "resume", "General"))
+        self.assertEqual(self.window("GET", "/asset/" + resume["source_path"]), (200, content))
+        for private in (str(self.root), str(self.root.resolve())):
+            self.assertNotIn(private, json.dumps(state))
+        self.assertEqual(self.window("POST", "/api/import", {**upload, "kind": "profile"}), (200, {"task": "import"}))
+        (task,) = self.finished()["tasks"]
+        self.assertEqual((task["status"], task["message"]), ("error", "Unknown document import kind."))
 
     def test_removal_route_validates_session_and_selection(self):
         # The same local authorization boundary protects bulk removal.
@@ -95,6 +144,22 @@ class HttpBoundaryTests(AgentServerFixture):
         self.assertEqual(self.window("POST", "/api/jobs/remove", {"ids": []})[0], 400)
         self.assertEqual(self.window("POST", "/api/jobs/remove", data), (200, {"removed": 1}))
         self.assertEqual(self.workspace.state()["jobs"], [])
+
+    def test_status_route_takes_only_not_started_needs_input_and_submitted(self):
+        # Draft and Skipped are no longer choices: an application the user gives up on is removed instead.
+        job = self.workspace.store.add_job("https://example.test/jobs/1")
+        change = {"id": job["id"], "previous": "new"}
+        for status in ("draft", "skipped"):
+            self.assertEqual(self.window("POST", "/api/job/status", {**change, "status": status}),
+                             (400, {"error": "Choose an available application status."}))
+        self.assertEqual(self.window("POST", "/api/job/status", {**change, "status": "submitted"}, Cookie="")[0], 403)
+        self.assertNotIn("manual_status", self.workspace.state()["jobs"][0])
+        previous = "new"
+        for status in ("needs_review", "submitted", "new"):
+            reply = self.window("POST", "/api/job/status", {"id": job["id"], "previous": previous, "status": status})
+            self.assertEqual(reply, (200, {"id": job["id"], "manual_status": status}))
+            previous = status
+        self.assertEqual(self.workspace.state()["jobs"][0]["manual_status"], "new")
 
     def test_malformed_profile_and_json_leave_state_intact(self):
         # Invalid object shapes are user errors, not partial profile replacements.

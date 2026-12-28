@@ -4,6 +4,7 @@ import secrets
 import uuid
 from urllib.parse import urlsplit
 
+from .account_attempts import LoginUnavailable, account_status
 from .account_scope import employer_key, https_origin
 from .agent_contract import object_fields
 from .storage import now
@@ -17,6 +18,14 @@ def new_password(max_length=None):
         raise ValueError(f"Password limits under {MIN_PASSWORD} characters are unsupported. Ask the user to set this password.")
     random = secrets.token_urlsafe(24)
     return (random if max_length is None else random[:max_length - 4]) + "Aa1!"
+
+
+def _account_name(value):
+    """Apply the same username rules to the job dialog and Accounts page."""
+    account = value.strip()
+    if not account or len(account) > 500:
+        raise ValueError("Enter the employer account email or username.")
+    return account
 
 
 class EmployerAccounts:
@@ -47,61 +56,33 @@ class EmployerAccounts:
                 continue
         return jobs
 
-    def _legacy(self, job, key):
-        """Adopt consistent old bindings without claiming that an earlier signup succeeded."""
-        rows = [row for row in self._related(key)
-                if row.get("account") or row.get("account_origin") or row.get("has_password")]
-        if not rows:
-            return None
-        if any(not row.get("account") or not row.get("account_origin") for row in rows):
-            raise ValueError("An existing employer account has no verified origin. Sign in manually.")
-        identities = {(row["account"].strip(), https_origin(row["account_origin"])) for row in rows}
-        if len(identities) != 1:
-            raise ValueError("Conflicting accounts exist for this employer. Resolve them manually before continuing.")
-        account, origin = identities.pop()
-        record = self._new(job, key, account, origin, "existing_or_uncertain")
-        record["legacy_ids"] = [row["id"] for row in rows]
-        return record
-
     def _new(self, job, key, account, origin, status):
         """Random secret identifiers remain unique across separate local workspaces."""
         return {"id": key, "company": job["company"], "account": account, "origin": origin,
                 "secret_key": "employer-account:" + uuid.uuid4().hex, "status": status,
                 "claimed_origins": [origin], "created_at": now()}
 
-    def _password(self, record):
-        """Migrate matching legacy secrets only after the destination has been validated."""
-        password = self.w.secrets.get(record["secret_key"])
-        if not record.get("legacy_ids"):
-            return password
-        existing = [self.w.secrets.get("account:" + identity) for identity in record["legacy_ids"]]
-        values = {value for value in [password, *existing] if value}
-        if len(values) > 1:
-            raise ValueError("Conflicting saved passwords exist for this employer. Sign in manually.")
-        password = next(iter(values), None)
-        if password:
-            self.w.secrets.set(record["secret_key"], password)
-        record.pop("legacy_ids")
-        record["has_password"] = bool(password)
-        self.store.put("employer_account", record["id"], record)
-        return password
-
     def credentials(self, job, origin, realm, action, max_length=None):
         """Reserve before any external write, and never retry an existing or uncertain signup; every role shares the account."""
         with self.store.lock:
             job, key = self._job(job)
-            record = self.store.get("employer_account", key) or self._legacy(job, key)
+            record = self.store.get("employer_account", key)
             if record and action == "create_account":
-                raise ValueError("An account or signup attempt already exists for this employer. Use Sign in or account recovery; no second account will be created.")
+                raise ValueError("An account or signup attempt already exists for this employer. "
+                                 "Use Sign in or ask the user. Never create a second account.")
             if record:
                 self._check_scope(record, origin, realm)
-                password = self._password(record)
+                if record.get("reset_key") or record.get("status") == "rejected":
+                    raise LoginUnavailable(account_status(record))
+                password = self.w.secrets.get(record["secret_key"])
             elif action == "create_account":
                 record, password = self._reserve(job, key, origin, realm, max_length)
             else:
-                raise ValueError("Save this employer's existing account in the application row, or sign in manually.")
+                raise LoginUnavailable("missing")
             if not password:
-                raise ValueError("Enter this employer account's password in the application row, or sign in manually.")
+                record["has_password"] = False
+                self.store.put("employer_account", key, record)
+                raise LoginUnavailable(account_status(record))
             record.update(realm=realm, has_password=True)
             self.store.put("employer_account", key, record)
             self._attach(job, record)
@@ -111,9 +92,7 @@ class EmployerAccounts:
         """A path is an extra boundary, not proof of a shared recruiting site's tenant."""
         if record["origin"] != origin or record.get("realm") not in {None, realm}:
             raise ValueError("The employer's sign-in website or account scope changed. Sign in manually.")
-        conflicts = [item for item in self.store.all("employer_account")
-                     if item["id"] != record["id"] and item.get("realm") == realm]
-        if conflicts:
+        if any(item["id"] != record["id"] and item.get("realm") == realm for item in self.store.all("employer_account")):
             raise ValueError("This sign-in page is shared by another employer identity. Sign in manually.")
 
     def _reserve(self, job, key, origin, realm, max_length=None):
@@ -121,11 +100,6 @@ class EmployerAccounts:
         if any(item.get("realm") == realm or origin in {*item.get("claimed_origins", []), item.get("origin")}
                for item in self.store.all("employer_account")):
             raise ValueError("An employer account already uses this sign-in website. Verify the existing account manually.")
-        if any(row.get("account_origin") and https_origin(row["account_origin"]) == origin
-               for row in self.store.all("job") if row.get("account") or row.get("has_password")):
-            raise ValueError("A previous employer account uses this website. Reuse it or sign in manually.")
-        if self.w.secrets.get("account:" + job["id"]):
-            raise ValueError("This saved password has no verified origin. Save the account again or sign in manually.")
         account = self.w.profile()["identity"].get("email", "").strip()
         if not account:
             raise ValueError("Add your account email before creating an employer account.")
@@ -137,59 +111,65 @@ class EmployerAccounts:
         return record, password
 
     def reset_password(self, job, origin, max_length=None):
-        """A fresh password for the employer's own reset form; it replaces the saved one right away."""
+        """Stage a new password separately until the employer visibly confirms the change."""
         with self.store.lock:
             job, key = self._job(job)
             record = self.store.get("employer_account", key)
             if not record:
-                raise ValueError("No account is saved for this employer. Sign in manually, or create an account.")
-            if record["origin"] != origin:
-                raise ValueError("This reset page is on a different website than the saved account. Ask the user.")
+                raise ValueError("No account is saved for this employer. Ask the user to sign in or save the existing account.")
+            self._check_scope(record, origin, record.get("realm") or origin)
+            if record.get("reset_key"):
+                raise ValueError("A password reset is already pending. Ask the user to check the account before continuing.")
             password = new_password(max_length)
-            self.w.secrets.set(record["secret_key"], password)
-            record.update(has_password=True, reset_at=now())
+            reset_key = "employer-account:" + uuid.uuid4().hex
+            self.w.secrets.set(reset_key, password)
+            record.pop("issued", None)  # A delayed sign-in report cannot establish that the new password worked.
+            record.update(reset_key=reset_key, reset_at=now())
             self.store.put("employer_account", key, record)
             self._attach(job, record)
             return record["account"], password
 
     def save(self, data):
         """Explicitly confirm one existing account for all roles at this employer."""
-        parsed = urlsplit(str(data.get("account_origin", "")))
-        origin = https_origin(str(data.get("account_origin", "")))
+        url = str(data.get("account_origin", ""))
+        parsed, origin = urlsplit(url), https_origin(url)
         if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
             raise ValueError("Enter the exact HTTPS sign-in origin, without a path, credentials, or query.")
-        account = str(data.get("account", "")).strip()
-        if not account or len(account) > 500:
-            raise ValueError("Enter the employer account email or username.")
+        account = _account_name(str(data.get("account", "")))
         with self.store.lock:
             job, key = self._job(data)
-            record = self.store.get("employer_account", key) or self._legacy(job, key)
+            record = self.store.get("employer_account", key)
             if record and record["account"] != account:
                 raise ValueError("This employer already has a different saved account. Reuse it or resolve the account manually.")
             if record and record["origin"] != origin and not data.get("password"):
                 raise ValueError("Enter the password again when changing the sign-in origin.")
             record = record or self._new(job, key, account, origin, "saved")
-            return self._save_password(job, record, origin, data.get("password"))
+            self._save_correction(record, data.get("password"), origin)
+            return self.store.get("job", job["id"])
 
-    def _save_password(self, job, record, origin, password):
-        """Keep the registry even if saving the password fails; saving is not a successful external login."""
-        record["claimed_origins"] = sorted({*record.get("claimed_origins", []), record["origin"], origin})
-        if record["origin"] != origin:
-            record.pop("realm", None)
-            record.update(secret_key="employer-account:" + uuid.uuid4().hex, has_password=False)
-            record.pop("legacy_ids", None)
-        record.update(origin=origin, status="saved")
-        self.store.put("employer_account", record["id"], record)
+    def _save_correction(self, record, password, origin=None):
+        """Invalidate outstanding reports and apply the user's manual correction to every related job."""
+        record.pop("issued", None)
+        if origin is not None:
+            # A job dialog can change the origin. Reserve it before any secret write, even if that write fails.
+            record["claimed_origins"] = sorted({*record.get("claimed_origins", []), record["origin"], origin})
+            if record["origin"] != origin:
+                record.pop("realm", None)
+                record.update(origin=origin, secret_key="employer-account:" + uuid.uuid4().hex, has_password=False)
+            self.store.put("employer_account", record["id"], record)
+
+        pending = None
         if password:
             self.w.secrets.set(record["secret_key"], str(password))
-            record.pop("legacy_ids", None)
-            record["has_password"] = True
-        else:
-            record["has_password"] = bool(self._password(record))
+            record.update(has_password=True, status="saved")
+            pending = record.pop("reset_key", None)
+        elif origin is not None:
+            record["has_password"] = bool(self.w.secrets.get(record["secret_key"]))
         self.store.put("employer_account", record["id"], record)
-        for related in self._related(record["id"]):
-            self._attach(related, record)
-        return self.store.get("job", job["id"])
+        if pending:
+            self.w.secrets.delete(pending)
+        for job in self._related(record["id"]):
+            self._attach(job, record)
 
     def listing(self):
         """Every saved employer account for the Accounts page, without its password."""
@@ -209,7 +189,7 @@ class EmployerAccounts:
         """Return one password because the user asked to see or copy it."""
         object_fields(data, ["id"])
         with self.store.lock:
-            password = self._password(self._saved(data["id"]))
+            password = self.w.secrets.get(self._saved(data["id"])["secret_key"])
         if not password:
             raise ValueError("No password is saved for this account.")
         return {"password": password}
@@ -219,20 +199,12 @@ class EmployerAccounts:
         object_fields(data, ["id", "account", "password"])
         if not all(isinstance(value, str) for value in data.values()) or len(data["password"]) > 1000:
             raise ValueError("Enter the account and password as text.")
-        account = data["account"].strip()
-        if not account or len(account) > 500:
-            raise ValueError("Enter the employer account email or username.")
+        account = _account_name(data["account"])
         self.w.agent.runs.require_idle()
         with self.store.lock:
             record = self._saved(data["id"])
-            if data["password"]:
-                self.w.secrets.set(record["secret_key"], data["password"])
-                record.pop("legacy_ids", None)
-                record.update(has_password=True, status="saved")
             record["account"] = account
-            self.store.put("employer_account", record["id"], record)
-            for job in self._related(record["id"]):
-                self._attach(job, record)
+            self._save_correction(record, data["password"])
         return {"saved": True}
 
     def _attach(self, job, record):
@@ -250,3 +222,10 @@ class EmployerAccounts:
             return job
         return {**job, "employer_account_id": record["id"], "account": record["account"],
                 "account_origin": record["origin"], "has_password": record.get("has_password", False)}
+
+    def status(self, job):
+        """Describe local readiness for the agent without reading any secret or exposing its key."""
+        try:
+            return account_status(self.store.get("employer_account", employer_key(job)))
+        except ValueError:
+            return "incomplete"  # An unclear employer needs a manual check.

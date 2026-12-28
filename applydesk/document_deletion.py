@@ -4,6 +4,7 @@ import json
 import shutil
 
 from .agent_contract import object_fields, string
+from .profile_fields import detach_transcript
 
 
 class DocumentDeletion:
@@ -32,6 +33,15 @@ class DocumentDeletion:
             self._clear_cached(identity)
             return {"document_id": identity, "removed": True, "cleanup_pending": cleanup_pending}
 
+    def discard_replaced(self, identity):
+        """Delete a resume or cover letter that a newer one replaced, unless the resume library or an application's record, removed ones included, still names it."""
+        library = {row["document_id"] for row in self.w.store.get("resume_library", "main", [])}
+        if (identity not in self.w.docs.manifest or identity in library
+                or any(self._references(job, identity) for job in self.w.store.all("job"))):
+            return
+        self.w.docs.remove_upload(identity)
+        self._clear_cached(identity)
+
     def _detach(self, record):
         """Persist selected-file removal first; a failed deletion restores the prior selection."""
         identity, kind = record["id"], record["kind"]
@@ -40,7 +50,7 @@ class DocumentDeletion:
             updated = [row for row in previous if row["document_id"] != identity]
         elif kind == "transcript":
             kind, previous = "profile", self.w.profile()
-            updated = {**previous, "transcript_id": None, "revision": previous["revision"] + 1} if previous.get("transcript_id") == identity else previous
+            updated = detach_transcript(previous, identity)
         else:
             return None
         if updated == previous:
@@ -63,15 +73,14 @@ class DocumentDeletion:
             if not self._references(job, identity) and not (profile_changed and filled):
                 continue
             changes = {key: None for key in ("resume_id", "cover_id") if job.get(key) == identity}
+            if "cover_id" in changes:
+                changes["cover_state"] = "not_checked"  # As before a letter was written for this job.
             if filled:
                 changes.update(status="needs_review", exceptions=[reason + ". Check the filled form."])
-            self.w.store.job(job["id"], **changes)
-            self.w.store.event(job["id"], reason)
+            self.w.store.job(job["id"], event=reason, **changes)
 
     def _clear_cached(self, identity):
-        """Discard reviews and finished task results that name this file, keeping merged profile facts."""
-        self.w.store.delete("document_review", identity)
-        self.w.store.delete_matching("review", "document_id", identity)
+        """Discard finished import results that name this file."""
         for name, task in list(self.w.tasks.items()):
             result = task.get("result")
             if task["status"] != "running" and isinstance(result, dict) and identity in {result.get("id"), result.get("document_id")}:

@@ -48,13 +48,11 @@ class ProfileControlTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflicts'):
             validate_profile(self.raw, empty_profile())
 
-    def test_date_precision_and_multiple_levels_survive(self):
+    def test_date_precision_survives(self):
         """Year-only dates and ongoing study never acquire an invented month."""
         self.raw['education'] = [{'start': '2020', 'end': 'Present'}, {'start': '2022-09', 'end': '2025-06'}]
-        self.raw['preferences']['levels'] = ['Internship', 'Entry level']
         saved = validate_profile(self.raw, empty_profile())
         self.assertEqual([(r['start'], r['end']) for r in saved['education']], [('2020', 'Present'), ('2022-09', '2025-06')])
-        self.assertEqual(saved['preferences']['levels'], ['Internship', 'Entry level'])
 
     def test_sponsorship_does_not_grant_authorization(self):
         """Both sponsorship answers leave an unknown permission question unresolved."""
@@ -65,9 +63,8 @@ class ProfileControlTests(unittest.TestCase):
             self.assertEqual(saved['authorizations'][0]['sponsorship_required'], sponsor)
 
     def test_existing_authorization_is_preserved(self):
-        """Old permission records retain their meaning when sponsorship changes separately."""
+        """A saved permission keeps its meaning when the sponsorship answer changes."""
         self.raw['authorizations'] = [{'country': 'US', 'status': 'authorized_no_sponsor'}]
-        self.assertEqual(validate_profile(self.raw, empty_profile())['authorizations'][0]['sponsorship_required'], 'no')
         self.raw['authorizations'][0]['sponsorship_required'] = 'yes'
         saved = validate_profile(self.raw, empty_profile())
         self.assertEqual(saved['authorizations'][0]['status'], 'authorized_need_sponsor')

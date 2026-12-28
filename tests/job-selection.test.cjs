@@ -4,8 +4,8 @@ const {workspace,routeRequest,origin,browserTest,screenshot}=require('./document
 // Real table controls operate on fictional jobs; every request stays inside this fixture.
 function fixture() {
   const data=workspace(),base=data.jobs[0];
-  data.jobs=[{...base,id:'editor',title:'Copy Editor',status:'draft'},
-    {...base,id:'museum',title:'Museum Curator',status:'draft'},
+  data.jobs=[{...base,id:'editor',title:'Copy Editor',status:'new'},
+    {...base,id:'museum',title:'Museum Curator',status:'new'},
     {...base,id:'submitted',title:'Process Engineer',status:'submitted'}];
   return {data,writes:[],failRemoval:false,removalWait:null};
 }
@@ -37,7 +37,7 @@ async function selectionChecks(page,fixture) {
   await all.press('Space');
   assert.equal(await page.locator('[data-select-job]:checked').count(),0);
   await page.click('[data-filter="submitted"]');await all.check();
-  await page.click('[data-filter="draft"]');
+  await page.click('[data-filter="new"]');
   assert.equal(await all.isChecked(),false);
   await all.check();
   assert.equal(await page.locator('#remove-jobs').textContent(),'Remove selected (3)');
@@ -62,10 +62,10 @@ async function selectionChecks(page,fixture) {
 async function pollingChecks(page,fixture) {
   const all=page.locator('#select-all-jobs');
   await all.check();
-  fixture.data.jobs.push({...fixture.data.jobs[0],id:'new',title:'New job'});
+  fixture.data.jobs.push({...fixture.data.jobs[0],id:'arrived',title:'New job'});
   await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
   assert.equal(await all.evaluate(input=>input.indeterminate),true);
-  assert.equal(await page.locator('[data-select-job="new"]').isChecked(),false);
+  assert.equal(await page.locator('[data-select-job="arrived"]').isChecked(),false);
   fixture.data.jobs=fixture.data.jobs.filter(job=>job.id!=='submitted');
   await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
   assert.equal(await page.locator('#remove-jobs').textContent(),'Remove selected (2)');
@@ -74,7 +74,7 @@ async function pollingChecks(page,fixture) {
 
 // Bulk removal disables its controls while pending and leaves them usable after failure.
 async function removalChecks(page,fixture) {
-  await page.click('[data-filter="draft"]');await page.locator('#select-all-jobs').check();
+  await page.click('[data-filter="new"]');await page.locator('#select-all-jobs').check();
   fixture.failRemoval=true;
   await page.click('#remove-jobs');await page.getByText('Fixture removal failed',{exact:true}).waitFor();
   assert.equal(await page.locator('#select-all-jobs').isChecked(),true);
@@ -85,7 +85,7 @@ async function removalChecks(page,fixture) {
   await page.waitForFunction(()=>document.querySelector('#select-all-jobs').disabled);
   assert.equal(await page.locator('[data-select-job]:enabled').count(),0);
   release();await page.getByText('3 applications removed.',{exact:true}).waitFor();
-  assert.deepEqual(fixture.writes.map(write=>write.ids.sort()),[['editor','museum','new'],['editor','museum','new']]);
+  assert.deepEqual(fixture.writes.map(write=>write.ids.sort()),[['arrived','editor','museum'],['arrived','editor','museum']]);
   assert.equal(await page.locator('#select-all-jobs').isDisabled(),true);
   assert.equal(await page.locator('#remove-jobs').isVisible(),false);
 }
@@ -109,11 +109,14 @@ browserTest('Job selection, filtering, polling, removal and header alignment',
   {fixture:data,route},async (page,browser)=>{
     await page.goto(origin+'/#applications');
     const status=page.getByRole('combobox',{name:/Status for Copy Editor/});
-    assert.deepEqual(await status.locator('option').allTextContents(),['Not started','Draft','Needs input','Submitted','Skipped']);
-    await status.selectOption('skipped');await page.click('[data-filter="skipped"]');
-    assert.equal(await status.inputValue(),'skipped');
-    await page.reload();await status.waitFor();assert.equal(await status.inputValue(),'skipped');
-    await status.selectOption('draft');
+    await status.waitFor();
+    assert.deepEqual(await page.locator('[data-filter]').evaluateAll(tabs=>tabs.map(tab=>[tab.dataset.filter,tab.firstChild.textContent])),
+      [['all','All'],['new','Not started'],['needs_review','Needs input'],['submitted','Submitted']]);
+    assert.deepEqual(await status.locator('option').allTextContents(),['Not started','Needs input','Submitted']);
+    await status.selectOption('needs_review');await page.click('[data-filter="needs_review"]');
+    assert.equal(await status.inputValue(),'needs_review');
+    await page.reload();await status.waitFor();assert.equal(await status.inputValue(),'needs_review');
+    await status.selectOption('new');
     await selectionChecks(page,data);await pollingChecks(page,data);await removalChecks(page,data);
     await layoutChecks(browser,data);
   });

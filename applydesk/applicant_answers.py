@@ -88,8 +88,9 @@ def application_facts(profile, job, previous=()):
     answers = employer_answers(profile, job) + list(previous)
     if profile.get("confirmed") is True:
         answers.append(("application.test_scores", _test_scores(profile)))
-    minimum = profile.get("preferences", {}).get("minimum_salary", "")
-    answers.append(("application.expected_base_salary", expected_base_salary(minimum)))
+    preferences = profile.get("preferences", {})
+    pay = expected_base_salary(preferences.get("minimum_salary", ""), preferences.get("minimum_salary_currency") or "USD")
+    answers.append(("application.expected_base_salary", pay))
     return [{"id": key, "kind": "salary_preference" if key == "application.expected_base_salary" else "application_answer",
              "text": value, "confirmed": True} for key, value in answers]
 
@@ -109,7 +110,7 @@ def _private(fact):
 def job_profile(profile, job, previous=()):
     """The applicant's form answers for this job; the disciplinary answer, relatives and other referrals stay private."""
     preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                   if key not in {"relative_companies", "disciplinary_action"}}
+                   if key not in {"relative_companies", "disciplinary_action", "disciplinary_kind"}}
     facts = [fact for fact in profile.get("facts", []) if not _private(fact)]
     facts += application_facts(profile, job, previous) + [_signing_date()]
     evidence = [fact for fact in profile.get("chat_evidence", []) if not _private(fact)]
@@ -124,6 +125,9 @@ def disciplinary_answer(profile, question):
     if profile.get("confirmed") is not True or not fact:
         raise ValueError("No disciplinary-history answer is saved. Ask the user, then leave the question for them if they decline.")
     if not disciplinary_question(question, fact["text"]):
-        raise ValueError("This wording does not ask whether the applicant was terminated, asked to resign or disciplined. "
-                         "Quote the form's exact question.")
-    return {"id": fact["id"], "answer": fact["text"], "question": question}
+        raise ValueError("This wording does not ask whether the applicant was terminated, asked to resign or disciplined, "
+                         "or the saved answer does not cover it: only a No answers involuntary termination and felony or "
+                         "misdemeanor conviction questions. Quote the form's exact question, or ask the user.")
+    # A Yes also says where it happened, when the user chose that: academic, workplace or both.
+    kind = profile.get("preferences", {}).get("disciplinary_kind", "") if fact["text"] == "yes" else ""
+    return {"id": fact["id"], "answer": fact["text"], "question": question, **({"applies_to": kind} if kind else {})}

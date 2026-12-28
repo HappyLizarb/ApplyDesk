@@ -1,7 +1,7 @@
 {
   "enabledMcpjsonServers": ["applydesk"],
   "permissions": {
-    "allow": ["mcp__applydesk"],
+    "allow": ["mcp__applydesk", "Read(~/Library/Caches/ApplyDesk/uploads/**)"],
     "deny": [
       "Bash",
       "Edit",

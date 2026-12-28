@@ -1,7 +1,10 @@
 """Check the provenance of a saved public job listing."""
 
 import hashlib
-from urllib.parse import urlsplit
+
+from .discovery import LISTING_URL_ERROR, public_job_url
+
+MAX_DESCRIPTION = 120000
 
 
 def listing(job):
@@ -17,10 +20,8 @@ def validate_public_source(source):
         raise ValueError("Read the complete public job listing before preparing it.")
     if any(not isinstance(source.get(key), str) or not source[key].strip() for key in fields):
         raise ValueError("The public listing is missing its company, role or source capture.")
-    parsed = urlsplit(source["url"])
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("The public listing needs its observed HTTP or HTTPS URL.")
+    public_job_url(source["url"], LISTING_URL_ERROR)
     digest = hashlib.sha256(source["description"].encode()).hexdigest()
-    if len(source["description"]) > 120000 or digest != source["description_sha256"]:
+    if len(source["description"]) > MAX_DESCRIPTION or digest != source["description_sha256"]:
         raise ValueError("The saved public description changed. Read the listing again.")
     return source

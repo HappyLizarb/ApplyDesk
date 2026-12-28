@@ -7,7 +7,7 @@ Tenants can omit, rename or reorder steps; the step heading shows where you are.
   check again. Wait for a pending transition before the next action. After an interruption,
   continue the existing draft.
 - **Start:** on a fresh application choose Autofill with Resume when offered and upload the
-  original once; check the filename and wait for the parsed sections. On a returning
+  resume from `begin_job` once; check the filename and wait for the parsed sections. On a returning
   application, continue the draft: importing again can overwrite edits.
 - **Account:** follow the employer-account rules in `forms`. Keep sign-in, account creation and
   verification separate from submission. Continue the same requisition after signing in.
@@ -18,8 +18,8 @@ Tenants can omit, rename or reorder steps; the step heading shows where you are.
   and current-role boxes. Inspect existing blocks before adding one. Remove only a verified empty
   or exact duplicate block. For a searchable school, major or skill, type a short query, use its
   search action, choose a supported match and check the selected tag; typed text alone is not a
-  selection. Enter month and year in their own segments and read both back. Check the original
-  resume is attached.
+  selection. Enter month and year in their own segments and read both back. Check the resume
+  is attached.
 - **Application Questions:** use each question's exact wording. Distinguish professional years,
   academic experience, work authorization, future sponsorship and clearance. Complete the
   answerable fields before asking about a required unknown.

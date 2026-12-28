@@ -7,7 +7,6 @@ from hub_fixture import HubFixture
 from recommendation_helpers import public_source, saved_listing
 from applydesk.discovery import canonical_url, require_public_listing
 from applydesk.public_source import validate_public_source
-from applydesk.run_records import candidate_jobs
 
 URL = "https://careers.example.com/jobs/123/software-engineer"
 
@@ -52,8 +51,10 @@ class ImportedRowTests(HubFixture):
         self.assertEqual((brief["job"]["url"], brief["job"]["description"]), (self.source["employer_url"], self.source["description"]))
 
     def test_submitted_or_incomplete_imports_are_not_eligible(self):
-        self.assertIn(self.imported["id"], [job["id"] for job in candidate_jobs(self.w)])
+        """Reject these imports at the same boundary an agent uses to open one job."""
+        run = self.start()
         for change in ({"status": "submitted"}, {"status": "new", "recommendation_source": saved_listing(complete=False)}):
             with self.subTest(change=change):
                 self.w.store.job(self.imported["id"], **change)
-                self.assertNotIn(self.imported["id"], [job["id"] for job in candidate_jobs(self.w)])
+                with self.assertRaisesRegex(ValueError, "can't be applied to"):
+                    self.begin(run, self.imported["id"])

@@ -1,6 +1,6 @@
 """Removal tests use local synthetic jobs."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from applydesk.workspace import Workspace
 from workspace_fixture import EmptyWorkspace
@@ -47,11 +47,38 @@ class RemovalTests(EmptyWorkspace):
         self.w.close()
         self.w = Workspace(self.temp.name, secrets=Mock())
         self.assertEqual(len(self.w.state()["jobs"]), 2)
-        with patch("applydesk.workspace.public_job_url", side_effect=lambda url: url):
-            restored = self.w.add_job({"url": job["url"]})
+        restored = self.w.add_job({"url": job["url"]})
         self.assertEqual(restored["id"], job["id"])
         self.assertFalse(restored["removed_at"])
         self.assertEqual(len(self.w.state()["jobs"]), 3)
+
+    def test_add_link_brings_a_skipped_application_back_as_not_started(self):
+        # A skipped row is removed; adding its link again starts it over, and any other row comes back as it was.
+        skipped, marked, submitted = (job["id"] for job in self.jobs)
+        self.w.store.job(skipped, status="skipped", progress="Requires five years of experience.")
+        self.w.store.job(marked, status="needs_review")
+        self.w.store.job(submitted, status="submitted", manual_status="needs_review")
+        self.w.remove_jobs({"ids": [skipped, marked, submitted]})
+        restored = [self.w.add_job({"url": job["url"]}) for job in self.jobs]
+        self.assertEqual([(job["status"], job.get("manual_status"), job["removed_at"]) for job in restored],
+                         [("new", None, None), ("needs_review", None, None), ("submitted", "needs_review", None)])
+        self.assertEqual(restored[0]["progress"], "Requires five years of experience.")
+        self.assertEqual(len(self.w.state()["jobs"]), 3)
+
+    def test_add_link_finds_a_skipped_application_under_another_spelling_of_its_link(self):
+        # A link copied from the browser often carries tracking or a trailing slash; it is still the same listing.
+        skipped = self.jobs[0]
+        for spelling in (skipped["url"] + "/", skipped["url"] + "?utm_source=newsletter", skipped["url"] + "#apply",
+                         skipped["url"].replace("https://example.test", "HTTPS://EXAMPLE.test")):
+            self.w.store.job(skipped["id"], status="skipped")
+            self.w.remove_jobs({"ids": [skipped["id"]]})
+            with self.subTest(spelling=spelling):
+                restored = self.w.add_job({"url": spelling})
+                self.assertEqual((restored["id"], restored["status"], restored["removed_at"], restored["url"]),
+                                 (skipped["id"], "new", None, skipped["url"]))
+        self.assertEqual(self.w.add_job({"url": skipped["url"] + "?utm_medium=email"})["id"], skipped["id"])  # In the tracker again.
+        self.assertNotEqual(self.w.add_job({"url": skipped["url"] + "?gh_jid=7"})["id"], skipped["id"])  # Names another job.
+        self.assertEqual(len(self.w.store.all("job")), 4)
 
     def test_removed_jobs_cannot_be_started(self):
         # A stale request cannot begin an application for a hidden row.

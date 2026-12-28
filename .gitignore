@@ -30,6 +30,8 @@ session.lock
 window.lock
 agent.connection.json
 passwords.json*
+google_client.json
+client_secret*.json
 Cookies*
 Login Data*
 History*

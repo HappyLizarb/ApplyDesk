@@ -3,6 +3,7 @@
 import uuid
 
 from workspace_fixture import WorkspaceFixture
+from applydesk.tool_catalog import AGENT_DEFINITIONS, RUN_TOOLS
 from applydesk.workspace import PROFILE_CHANGED
 
 
@@ -30,6 +31,23 @@ class AgentToolTests(WorkspaceFixture):
         for data in ({"extra": 1}, None, []):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.agent.call(self.session, "workspace_overview", data)
+
+    def test_every_run_tool_in_the_catalogue_has_its_handler(self):
+        """A run tool without one would be answered as a document read."""
+        self.assertEqual(set(self.agent.tools.run_tools), set(RUN_TOOLS))
+        self.assertEqual(list(AGENT_DEFINITIONS)[list(AGENT_DEFINITIONS).index("record_job_outcome") + 1], "write_cover_letter")
+        self.assertEqual(AGENT_DEFINITIONS["write_cover_letter"][1], {"run_id": {"type": "string"}, "job_id": {"type": "string"},
+                                                                      "text": {"type": "string"}})
+
+    def test_all_tools_reject_extra_or_missing_fields_before_dispatch(self):
+        """Check the catalog boundary before a handler can read a secret or change the workspace."""
+        for name, (_, properties) in AGENT_DEFINITIONS.items():
+            args = dict.fromkeys(properties, "")
+            with self.subTest(tool=name, case="extra"), self.assertRaisesRegex(ValueError, "Expected fields"):
+                self.call(name, {**args, "unexpected": True})
+            for key in properties:
+                with self.subTest(tool=name, missing=key), self.assertRaisesRegex(ValueError, "Expected fields"):
+                    self.call(name, {k: v for k, v in args.items() if k != key})
 
     def test_sessions_must_come_from_the_helper_and_closing_stops_calls(self):
         for session in ("", "not-hex", "A" * 32, None):

@@ -23,8 +23,8 @@ def main():
     os.umask(0o077)
     instance = LocalInstance(args.data_dir)
     if not instance.acquired:
-        if not args.no_open and instance.existing_url():
-            open_window(window_url(instance.existing_url()), instance.root)
+        if not args.no_open and (url := instance.existing_url()):
+            open_window(window_url(url), instance.root)
         print("ApplyDesk is already running for this workspace.", flush=True)
         instance.close()
         return

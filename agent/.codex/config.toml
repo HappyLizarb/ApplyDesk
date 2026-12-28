@@ -4,6 +4,27 @@ sandbox_mode = "read-only"
 
 [features]
 shell_tool = false
+hooks = true
+computer_use = true
+browser_use = false
+browser_use_external = false
+browser_use_full_cdp_access = false
+in_app_browser = false
+
+# Keep native Computer Use available without the browser control plugins.
+[plugins."browser@openai-bundled"]
+enabled = false
+
+[plugins."chrome@openai-bundled"]
+enabled = false
+
+# The shared Computer Use tool also exposes browser APIs. Accept only its native actions.
+[[hooks.PreToolUse]]
+matcher = "^mcp__"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "python3 -I .codex/vision_guard.py || exit 2"
 
 [mcp_servers.applydesk]
 command = "./start.sh"

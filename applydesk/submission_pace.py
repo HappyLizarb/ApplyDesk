@@ -9,7 +9,7 @@ from .public_source import listing
 from .storage import now
 
 PLATFORM_GAP = timedelta(minutes=8)
-COMPANY_LIMIT = 2  # Standing applications: submitted or uncertain, and not removed or marked Skipped.
+COMPANY_LIMIT = 2  # Standing applications: submitted or uncertain, until the user removes them.
 STANDING = {"submitted", "submitting", "submission_unknown"}
 PLATFORMS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "smartrecruiters.com", "icims.com",
              "jobvite.com", "successfactors.com", "workable.com", "rippling.com")
@@ -24,18 +24,37 @@ def platform(job):
     return next((name for name in PLATFORMS if host == name or host.endswith("." + name)), host)
 
 
-def seconds_until_open(workspace, job):
-    """Seconds until this job's platform may receive another application."""
-    current, target, wait = datetime.fromisoformat(now()), platform(job), 0
+def overview_pace(workspace, jobs):
+    """Each job's platform and its wait; removed jobs count, because their submissions were still made."""
+    names = {job["id"]: platform(job) for job in jobs}
+    waits = _platform_waits(workspace, names)
+    return {job_id: {"platform": name, "seconds_until_submission_allowed": waits.get(name, 0)}
+            for job_id, name in names.items() if name}
+
+
+def _platform_waits(workspace, names=None):
+    """Compute every platform's wait in one pass, reusing the overview's job-to-platform mapping when available."""
+    current, waits = datetime.fromisoformat(now()), {}
     for attempt in workspace.store.all("submission_attempt"):
         elapsed = current - datetime.fromisoformat(attempt["started_at"])
         if elapsed >= PLATFORM_GAP:
             continue
-        other = workspace.store.get("job", attempt["job_id"])
-        if other and platform(other) == target:
+        job_id = attempt["job_id"]
+        if names is None:
+            job = workspace.store.get("job", job_id)
+            name = platform(job) if job else None
+        else:
+            name = names.get(job_id)
+        if name:
             # A clock moved backwards never makes the wait longer than one gap.
-            wait = max(wait, math.ceil(min(PLATFORM_GAP, PLATFORM_GAP - elapsed).total_seconds()))
-    return wait
+            remaining = min(PLATFORM_GAP, PLATFORM_GAP - elapsed)
+            waits[name] = max(waits.get(name, 0), math.ceil(remaining.total_seconds()))
+    return waits
+
+
+def seconds_until_open(workspace, job):
+    """Check the current ledger again at job start and reservation, independent of earlier hints."""
+    return _platform_waits(workspace).get(platform(job), 0)
 
 
 def require_company_room(workspace, job):
@@ -49,6 +68,16 @@ def require_company_room(workspace, job):
     if standing >= COMPANY_LIMIT:
         raise ValueError(f"{company} already has {standing} standing applications; the limit is {COMPANY_LIMIT}. "
                          "Choose a job at another company.")
+
+
+def require_company_free(workspace, job, in_progress):
+    """Refuse a job while another at its company is in progress: the two would share one employer account and its sign-in."""
+    names = employer_names(job) - PLACEHOLDER_COMPANIES
+    for other_id in in_progress:
+        other = workspace.store.get("job", other_id)
+        if other and names & employer_names(other):
+            raise ValueError(f"Another job at {listing_company(job) or job.get('company')} is in progress. Start this one "
+                             "after that job is recorded, or choose a job at another company.")
 
 
 def require_open(workspace, job):

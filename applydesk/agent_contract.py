@@ -1,11 +1,10 @@
 """Bounded argument checks for tool calls and dialog answers; unknown fields are refused."""
 
 
-def object_fields(value, required, optional=()):
-    """Reject unknown fields so callers cannot smuggle status or confirmation writes."""
-    if not isinstance(value, dict) or not set(required) <= set(value) <= set(required) | set(optional):
+def object_fields(value, required):
+    """Reject missing or extra arguments at each input boundary."""
+    if not isinstance(value, dict) or value.keys() != set(required):
         raise ValueError("Expected fields: " + ", ".join(required))
-    return value
 
 
 def string(value, limit=10000, empty=False):

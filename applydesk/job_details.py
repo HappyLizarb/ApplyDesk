@@ -2,7 +2,6 @@
 
 import re
 
-SECTION_NAMES = ("responsibilities", "about", "required_qualifications", "preferred_qualifications", "why_join_us")
 HEADINGS = {
     "responsibilities": r"(?:key |primary |essential |main )?(?:responsibilities|duties|job duties)(?: and responsibilities)?|job duties consist of but are not limited to|what you(?:'|’)ll do|what you will do|your (?:role|responsibilities|impact)",
     "about": r"company (?:overview|description)|(?:job|position|role|team) (?:summary|overview|description)|about (?:the |our )?(?:team|company|role|position|opportunity|us)|who we are",
@@ -119,24 +118,23 @@ def _events(line):
 
 def _sections(text):
     """Copy source-order blocks; policy and unrelated headings terminate the current section."""
-    result = {key: [] for key in SECTION_NAMES}
+    result = {key: [] for key in HEADINGS}
     active, lines = None, []
     for line in text.split("\n"):
         for heading, content in _events(line):
-            if heading or POLICY.search(content):
-                if active and "\n".join(lines).strip():
-                    result[active].append("\n".join(lines).strip())
-                active, lines = heading if heading in result else None, []
-                if POLICY.search(content):
-                    active = None
-            if active:
-                if active == "required_qualifications" and PREFERRED_CUE.search(content):
-                    if not REQUIRED_CUE.search(content):
-                        result["preferred_qualifications"].append(content.strip())
-                else:
-                    lines.append(content)
-    if active and "\n".join(lines).strip():
-        result[active].append("\n".join(lines).strip())
+            policy = POLICY.search(content)
+            if heading or policy:
+                if active and (block := "\n".join(lines).strip()):
+                    result[active].append(block)
+                active = heading if not policy and heading in result else None
+                lines = []
+            if active == "required_qualifications" and PREFERRED_CUE.search(content):
+                if not REQUIRED_CUE.search(content):
+                    result["preferred_qualifications"].append(content.strip())
+            elif active:
+                lines.append(content)
+    if active and (block := "\n".join(lines).strip()):
+        result[active].append(block)
     return {key: "\n\n".join(blocks) for key, blocks in result.items()}
 
 
@@ -156,15 +154,16 @@ def _salary_sized(amount):
 def _pay_statement(block, labelled):
     """A money amount must describe pay, rather than experience, benefits percentages, or budgets."""
     for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])|\n", block):
-        amount = MONEY.search(sentence) or PAY_RANGE.search(sentence) or PAY_RATE.search(sentence)
+        money = MONEY.search(sentence)
+        amount = money or PAY_RANGE.search(sentence) or PAY_RATE.search(sentence)
         if BUSINESS_AMOUNT.search(sentence) or (amount and YEAR_RANGE.fullmatch(amount.group())):
             continue
         if _stated_range(sentence):
             return True
-        pay = PAY_WORDS.search(sentence)
-        if amount and (pay or (labelled and not NON_PAY.search(sentence)) or (MONEY.search(sentence) and PERIOD.search(sentence))):
-            if not NON_PAY.search(sentence) or pay:
-                return True
+        if amount and PAY_WORDS.search(sentence):
+            return True
+        if amount and (labelled or (money and PERIOD.search(sentence))) and not NON_PAY.search(sentence):
+            return True
     return labelled and bool(re.search(r"\b(?:competitive|negotiable|commensurate|unpaid)\b", block, re.I))
 
 

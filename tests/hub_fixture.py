@@ -7,6 +7,8 @@ from workspace_fixture import WorkspaceFixture
 DESCRIPTION = ("Example Co is hiring a hardware test engineer in San Jose. Responsibilities include testing electronic "
                "hardware, writing Python test scripts and documenting laboratory results. Required: Python.")
 CONFIRMATION = "Thank you for applying to Example Co. We received your application."
+LETTER = ("Dear Hiring Team,\n\nI am applying for the Hardware Engineer role. I test electronic hardware and write Python "
+          "test scripts.\n\nSincerely,\nAlex Test")
 
 
 class HubFixture(WorkspaceFixture):
@@ -40,6 +42,10 @@ class HubFixture(WorkspaceFixture):
     def finish(self, run, job_id, outcome="skipped", note="Requires five years of experience."):
         """End the job in progress without a submission."""
         return self.call("record_job_outcome", {"run_id": run["id"], "job_id": job_id, "outcome": outcome, "note": note})
+
+    def letter(self, run, job_id, text=LETTER):
+        """Save a cover letter for the job in progress."""
+        return self.call("write_cover_letter", {"run_id": run["id"], "job_id": job_id, "text": text})
 
     def reserve(self, run, job_id):
         """Reserve the job's one submission."""

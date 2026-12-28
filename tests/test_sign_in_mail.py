@@ -30,7 +30,9 @@ SIGN_IN_MAILS = [
     (NO_REPLY, "Sign in code", "Acme Careers sign in code: 482913. Never share this code or your password. Acme staff will never ask for it."),
     (NO_REPLY, "Acme Careers", "Enter the following code to sign in\n482913\nHaving trouble? Reply to this email."),
 ]
-OTHER_MAILS = [
+# The user has the agent enter every code that only verifies them: a new account, an email check, a password
+# reset, a check that a person is applying, and codes whose purpose the email leaves open.
+VERIFY_MAILS = [
     (NO_REPLY, "Welcome to Acme Careers", "Thanks for signing up! Use code 482913 to complete your registration."),
     (NO_REPLY, "Confirm your email", "Hi Alex, to start your Acme Careers profile, confirm your email address with code 482913. Then sign in."),
     (NO_REPLY, "Verify your Acme Careers account", "Your verification code is 482913. Once verified, you can sign in."),
@@ -41,18 +43,21 @@ OTHER_MAILS = [
     (NO_REPLY, "Verify your application", "Please verify that you are applying to Acme Careers: 482913 is your code. Sign in is not required."),
     (NO_REPLY, "Confirm you're human", "Acme careers check: enter code 482913 to log in."),
     (NO_REPLY, "Your code", "Your Acme careers code is 482913."),
+    (NO_REPLY, "Activate your profile", "Activate your Acme candidate profile using code 482913 and log in."),
+    (NO_REPLY, "Complete your profile", "Finish creating your Acme candidate login with code 482913."),
+    (NO_REPLY, "Assessment", "Acme Careers: your assessment access code is 482913. Log in at the test site to begin."),
+    (NO_REPLY, "Interview", "Acme recruiting: join the video interview with PIN 482913. Log in 5 minutes early."),
+]
+# Mail about another employer or another product, and codes that change or end something, stay with the user.
+OTHER_MAILS = [
     (NO_REPLY, "Your Acme store order", "Your sign-in code is 482913. Shop the winter sale!"),
     ("other@myworkday.com", "Your code", "Use the code 482913 to sign in to your Other Corp account."),
     ("no-reply@us.greenhouse-mail.io", "Security code", "Sign in to continue your Other Corp application. Code: 482913."),
-    (NO_REPLY, "Activate your profile", "Activate your Acme candidate profile using code 482913 and log in."),
     (NO_REPLY, "Email change", "Acme Careers: use code 482913 to update your email address. If you didn't request this, sign in."),
     (NO_REPLY, "Phone number", "Acme Careers: use code 482913 to add this phone number to your profile. Sign in to review."),
     (NO_REPLY, "Withdraw application", "Acme Careers: use code 482913 to withdraw your application. Sign in for details."),
     (NO_REPLY, "Delete your data", "Acme Careers: use code 482913 to confirm your data deletion request, then sign in."),
     (NO_REPLY, "E-signature code", "Acme Careers: use code 482913 to sign your offer letter. Sign in to view it."),
-    (NO_REPLY, "Complete your profile", "Finish creating your Acme candidate login with code 482913."),
-    (NO_REPLY, "Assessment", "Acme Careers: your assessment access code is 482913. Log in at the test site to begin."),
-    (NO_REPLY, "Interview", "Acme recruiting: join the video interview with PIN 482913. Log in 5 minutes early."),
     (NO_REPLY, "Referral", "Your Acme careers referral code is 482913. Sign in to share."),
 ]
 
@@ -84,15 +89,14 @@ class SignInMailTests(unittest.TestCase):
                 self.assertTrue(for_employer(sender, "", "Your Acme candidate sign-in code is 482913", "Acme", site))
         self.assertTrue(for_employer("no-reply@boeing.com", "Your candidate code", "", "The Boeing Company", "jobs.boeing.com"))
 
-    def test_only_a_clear_sign_in_purpose_is_released(self):
-        for text in ("Your sign-in code is 1234.", "Use this verification code to log in to your account: 1234.",
-                     "Your one-time password to sign in is 1234.", "Verify your identity to sign in. Code: 1234. If you did not request this, change your password."):
+    def test_only_a_code_that_changes_or_ends_something_is_held_back(self):
+        for text in ("Your code is 1234.", "Welcome! Please verify your email address. Your code is 1234.", "Sign-in: account creation code 1234.",
+                     "Set a new password with code 1234.", "Confirm that you are a real person: code 1234.", "Confirm your job application: code 1234.",
+                     "Your code is 1234. If this wasn't you, change your password or delete this email."):
             with self.subTest(text=text):
                 self.assertIsNone(other_purpose(text))
-        for text in ("Your code is 1234.", "Welcome! Please verify your email address. Your sign-in code is 1234.", "Confirm your email address to sign in: code 1234.",
-                     "Sign-in: account creation code 1234.", "Sign in and set a new password with code 1234.", "Update your password. Sign-in code 1234.",
-                     "Sign in to confirm that you are a real person: code 1234.", "Sign in to confirm your job application: code 1234.",
-                     "If you haven't finished creating your candidate account, enter code 1234. Already have one? Sign in."):
+        for text in ("Use code 1234 to update your email address.", "Use code 1234 to withdraw your application.",
+                     "Use code 1234 to confirm your data deletion request.", "Use code 1234 to sign your offer letter."):
             with self.subTest(text=text):
                 self.assertTrue(other_purpose(text))
 
@@ -145,6 +149,11 @@ class SignInMailTests(unittest.TestCase):
             with self.subTest(subject=mail[1], body=mail[2]):
                 self.assertIn(released(*mail), {"482913", "AB12CD"})
 
+    def test_codes_that_verify_the_user_for_any_step_are_released(self):
+        for mail in VERIFY_MAILS:
+            with self.subTest(subject=mail[1], body=mail[2]):
+                self.assertEqual(released(*mail), "482913")
+
     def test_codes_for_anything_else_stay_with_the_user(self):
         for mail in OTHER_MAILS:
             with self.subTest(subject=mail[1], body=mail[2]):
@@ -168,8 +177,8 @@ class SignInMailTests(unittest.TestCase):
                      "If this was you, sign in. If not, reset your password with code 482913.", "Did you request a password reset? If not, please change your password. Sign in code 482913.",
                      "You are receiving this because you registered. Use code 482913 to sign in.", "Your code is 482913. Sign in. You are receiving this because you just created an account.",
                      "Your code is 482913. If you did not request a password reset, ignore this email. Sign in", "Sign in to finish applying: code 482913"):
-            with self.subTest(text=text):
-                self.assertIsNone(released(NO_REPLY, "Acme Careers", text))
+            with self.subTest(text=text):  # Account setup, resets and email checks are the agent's to enter as well.
+                self.assertEqual(released(NO_REPLY, "Acme Careers", text), "482913")
 
     def test_a_name_or_number_beside_the_word_code_is_never_given_instead_of_the_code(self):
         below = " use the code below to sign in to Example Careers:\n482913"

@@ -1,205 +1,298 @@
-"""A read-only connection to the user's application email, used only to find a sign-in code for the job in progress."""
+"""A read-only connection to the user's Gmail inbox, made by a Google sign-in and used only to find a sign-in code for the job in progress."""
 
+import base64
 import email.errors
-import imaplib
-import ipaddress
-import re
-import socket
-import ssl
+import hmac
 import threading
 import time
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
+from urllib.parse import quote, urlencode
 
+from . import google_login
 from .agent_contract import object_fields
-from .sign_in_mail import find_codes, for_employer, message_text, other_purpose, parsed, sender_domain, sent_by
+from .sign_in_mail import find_codes, for_employer, message_text, other_purpose, sender_domain, sent_by
 from .storage import now
 
-SERVERS = {"gmail": "imap.gmail.com", "icloud": "imap.mail.me.com", "fastmail": "imap.fastmail.com",
-           "yahoo": "imap.mail.yahoo.com", "zoho": "imap.zoho.com"}
-SECRET = "mailbox"  # The app password's name in the secret store.
-PORT, TIMEOUT = 993, 10
+SECRET = "google-mailbox"  # The name, in the secret store, of the token that renews the Google sign-in.
 LOOKUP_TIME = 30  # Seconds after which a lookup starts no new step, so the agent's call ends before its own time limit.
+SIGN_IN_TIME = 600  # Seconds a sign-in window has to come back from Google.
+EARLY = 60  # Seconds before a reading token runs out at which it is replaced.
 CODE_LIFETIME = timedelta(minutes=10)
 NEWEST = 20  # Messages checked, newest first.
-MAX_MESSAGE = 200_000  # Bytes read of one message.
-MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+MAX_MESSAGE = 200_000  # Bytes searched of one message.
+ARRIVAL = {"format": "metadata", "metadataHeaders": "From", "fields": "internalDate,payload/headers"}  # Asks for none of a message's text.
+WHOLE = {"format": "raw", "fields": "raw"}
+MALFORMED = (LookupError, ValueError, AttributeError, TypeError, RecursionError, email.errors.MessageError)  # From parsing.
+TOO_SLOW = "The mail server is too slow. Try again later, or ask the user for the code."
+NOT_OPENED = "The mail server did not open the user's inbox. Ask the user for the code."
+UNFINISHED = "Google did not complete the sign-in. Close this window and click Connect again."
+EXPIRED = "The user's Google sign-in has expired. Ask the user to click Connect in Profile again, and ask them for the code."
+NOT_SAVED = ("ApplyDesk could not save the sign-in on this Mac. Check that its data folder can be written and has room, "
+             "then close this window and click Connect again.")
+
+
+class _Refused(Exception):
+    """Google no longer accepts the saved sign-in, so reading has to wait for a new one."""
 
 
 class Mailbox:
-    """One mailbox, opened read-only for each lookup; its messages never leave this module."""
+    """One Gmail inbox, read with Google's permission to read only; its messages never leave this module."""
 
-    def __init__(self, workspace, client=None):
+    def __init__(self, workspace, http=None):
         self.w = workspace
-        self.client = client or _client
-        self.lock = threading.Lock()  # Guards the saved mailbox and its password as one pair; never held during network calls.
+        self.http = http or google_login.call
+        self.lock = threading.Lock()  # Guards the saved mailbox, its token and the sign-in under way; never held during network calls.
         self.changes = 0
+        self.pending = None  # The one sign-in whose answer from Google is still accepted.
+        self.access = None  # (saved token, reading token made with it, when to replace that); never saved.
+        self.renewals = 0  # Reading tokens Google has given for the saved sign-in.
+
+    @property
+    def expired(self):
+        """Whether Google refused the saved sign-in. Kept beside the mailbox's record, which a lookup compares before and after."""
+        return bool(self.w.store.get("mailbox_expired", "main"))
+
+    @expired.setter
+    def expired(self, refused):
+        if not refused:
+            self.w.store.delete("mailbox_expired", "main")
+        elif not self.expired:
+            self.w.store.put("mailbox_expired", "main", {"since": now()})
 
     def status(self):
-        """What the Profile page shows; the app password is never included."""
-        record = self.w.store.get("mailbox", "main")
-        return {"connected": bool(record), "address": record["address"] if record else ""}
+        """What the Profile page shows; it asks every few seconds, so no token or client secret is read for it."""
+        record = self._record()
+        return {"connected": bool(record), "address": record["address"] if record else "",
+                "google_ready": bool(google_login.client_id(self.w)), "expired": self.expired}
 
-    def connect(self, data):
-        """Save the mailbox only after a read-only sign-in works."""
-        object_fields(data, ["provider", "server", "address", "password"])
-        if not all(isinstance(value, str) and len(value) <= 500 for value in data.values()):
-            raise ValueError("Enter the mailbox details as text.")
-        # Google shows app passwords in groups that can be copied with non-breaking spaces.
-        address, password = data["address"].strip(), data["password"].replace("\u00a0", " ").strip()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address) or not password:
-            raise ValueError("Enter your email address and its app password.")
-        if not (address + password).isascii() or not (address + password).isprintable():
-            raise ValueError("The address or app password has characters that mail servers do not accept. Copy it again.")
-        server = SERVERS.get(data["provider"]) or mail_server(data["server"])
+    def _record(self):
+        """The mailbox a Google sign-in saved, or None."""
+        return self.w.store.get("mailbox", "main")
+
+    def save_client(self, data):
+        """Keep the Google OAuth client the user chose; a sign-in begun with another client can no longer finish."""
+        object_fields(data, ["client"])
+        client = google_login.checked_client(data["client"])
         with self.lock:
             self.changes += 1
-            change = self.changes
-        with self._open(server, address, password, time.monotonic() + LOOKUP_TIME):
-            pass
+            self.pending = None
+            google_login.save_client(self.w, *client)
+        return {"ready": True}
+
+    def google_start(self, redirect_uri, login_hint=""):
+        """Begin a sign-in and return Google's consent address; only the newest one begun can be finished."""
+        client = google_login.client_id(self.w)
+        if not client:
+            raise ValueError("Add your Google OAuth client in Profile before you connect your email.")
+        address, state, verifier = google_login.consent_address(client, redirect_uri, login_hint)
         with self.lock:
-            if self.changes != change:
-                raise ValueError("The email connection was changed again in the meantime, so this sign-in was not saved.")
-            self.w.secrets.set(SECRET, password)
-            self.w.store.put("mailbox", "main", {"server": server, "address": address, "connected_at": now()})
-        return {"connected": True}
+            self.changes += 1
+            self.pending = {"state": state, "verifier": verifier, "redirect_uri": redirect_uri,
+                            "created": time.monotonic(), "change": self.changes}
+        return address
+
+    def google_finish(self, query):
+        """Finish the sign-in that Google's redirect names: the page text and whether its window may close, or None for any other request."""
+        state = (query.get("state") or [""])[0].encode(errors="replace")
+        with self.lock:
+            pending = self.pending
+            if not pending or not hmac.compare_digest(state, pending["state"].encode()):
+                return None
+            self.pending = None  # Single use, whatever Google answered.
+        if time.monotonic() - pending["created"] > SIGN_IN_TIME:
+            return None
+        if "error" in query:  # As when the user chose Cancel. Google's own words are never shown.
+            return "Sign-in was cancelled. You can close this window.", True
+        try:
+            failure = self._connect(pending, (query.get("code") or [""])[0])
+        except OSError:
+            failure = "Google could not be reached. Check your internet connection, then close this window and click Connect again."
+        except RuntimeError as problem:  # The secret store could not be read or written; its message says what to restore.
+            failure = str(problem)
+        return (failure, False) if failure else ("Your email is connected. You can close this window.", True)
+
+    def _connect(self, pending, code):
+        """Trade Google's one-time code for a lasting token, learn whose inbox it opens and save both; returns what went wrong, if anything."""
+        client = google_login.client(self.w)
+        if not client or not code:
+            return UNFINISHED
+        form = {"client_id": client[0], "client_secret": client[1], "code": code, "code_verifier": pending["verifier"],
+                "grant_type": "authorization_code", "redirect_uri": pending["redirect_uri"]}
+        status, reply = self.http(google_login.TOKEN, form=form)
+        token, access = reply.get("refresh_token"), reply.get("access_token")
+        if status != 200 or not _text(token) or not _text(access):
+            return UNFINISHED
+        status, reply = self.http(google_login.GMAIL + "/profile?fields=emailAddress", bearer=access)
+        address = reply.get("emailAddress")
+        if status != 200 or not _text(address, 500):
+            return ("Google did not let ApplyDesk read this mailbox. Check that the Gmail API is enabled for your OAuth "
+                    "client, then close this window and click Connect again.")
+        with self.lock:
+            if self.changes != pending["change"]:
+                return "The email connection was changed again in the meantime, so this sign-in was not saved."
+            try:
+                self.w.secrets.set(SECRET, token)
+                self.w.store.put("mailbox", "main", {"address": address, "connected_at": now()})
+                self.expired, self.access = False, None
+                return None
+            except OSError:  # As when the data folder is read-only or the disk is full.
+                pass
+        # Nothing here can use what Google just granted, so Google is asked to withdraw it.
+        threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
+        return NOT_SAVED
 
     def disconnect(self, data):
-        """Forget the mailbox and its app password."""
+        """Forget the mailbox and its token at once, then ask Google to withdraw the permission as well."""
         object_fields(data, [])
         with self.lock:
             self.changes += 1
+            self.pending, self.expired, self.access = None, False, None
+            signed_in = self._record()
             self.w.store.delete("mailbox", "main")  # First, so the mailbox is off even if the secret file is damaged.
+            token = self.w.secrets.get(SECRET) if signed_in else None
             self.w.secrets.delete(SECRET)
+        if token:
+            threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
         return {"connected": False}
+
+    def _revoke(self, token):
+        """Best effort: the token is already forgotten here, and the user can also remove ApplyDesk in their Google account."""
+        try:
+            self.http(google_login.REVOCATION, form={"token": token})
+        except Exception:
+            pass
 
     def sign_in_code(self, company, site, since):
         """The newest sign-in code this employer's site sent after the given time, or a reason to ask the user."""
         with self.lock:
-            record = self.w.store.get("mailbox", "main")
-            password = self.w.secrets.get(SECRET) if record else None
-        if not password:
-            raise ValueError("No mailbox is connected in Profile. Ask the user for the code.")
-        found = self._newest_code(record, password, company, site, since)
-        with self.lock:
-            if self.w.store.get("mailbox", "main") != record:
-                raise ValueError("The user changed the email connection. Ask them for the code.")
+            record = self._record()
+            if not record:
+                raise ValueError("No mailbox is connected in Profile. Ask the user for the code.")
+            token = self.w.secrets.get(SECRET)
+            if not token:
+                self.expired = True  # The saved sign-in is gone, as when the secret file was restored from before it.
+                raise ValueError(EXPIRED)
+            renewals = self.renewals
+        refused = False
+        try:
+            found = self._newest_code(token, company, site, since)
+        except _Refused:
+            refused = True
+        finally:
+            with self.lock:
+                changed = self._record() != record
+                if changed:
+                    self.access = None  # A lookup that outlives a disconnect leaves no token behind.
+                elif refused or self.renewals != renewals:
+                    self.expired = refused  # Google's newest answer to the saved sign-in decides.
+        if changed:
+            raise ValueError("The user changed the email connection. Ask them for the code.")
+        if refused:
+            raise ValueError(EXPIRED)
         return found
 
-    def _newest_code(self, record, password, company, site, since):
+    def _newest_code(self, token, company, site, since):
+        """Only release a single, unambiguous verification code from this employer."""
         oldest, deadline = max(since, datetime.now(timezone.utc) - CODE_LIFETIME), time.monotonic() + LOOKUP_TIME
         unplaced = False
-        with self._open(record["server"], record["address"], password, deadline) as client:
-            for received, sender, subject, body in _messages(client, oldest, site, deadline):
-                codes = find_codes(f"{subject}\n{body}", company)
-                if not codes:
-                    continue
-                if not for_employer(sender, subject, body, company, site):
-                    unplaced = True
-                    continue
-                refusal = other_purpose(f"{subject}\n{body}", company)
-                if refusal:
-                    raise ValueError(f"The newest code from this site {refusal}. Ask the user to handle it.")
-                if len(codes) != 1:
-                    raise ValueError("The newest email does not show one clear code. Ask the user for it.")
-                return {"code": codes[0], "sender": sender_domain(sender), "received_at": received.isoformat()}
+        for received, sender, subject, body in self._messages(token, oldest, site, deadline):
+            text = f"{subject}\n{body}"
+            if not (codes := find_codes(text, company)):
+                continue
+            if not for_employer(sender, subject, body, company, site):
+                unplaced = True
+                continue
+            if refusal := other_purpose(text, company):
+                raise ValueError(f"The newest code from this site {refusal}. Ask the user to handle it.")
+            if len(codes) != 1:
+                raise ValueError("The newest email does not show one clear code. Ask the user for it.")
+            return {"code": codes[0], "sender": sender_domain(sender), "received_at": received.isoformat()}
         if unplaced:
             raise ValueError("This site emailed a code, but not clearly for this employer's careers sign-in. Ask the user for it.")
         raise ValueError("No sign-in code from this site has arrived in the last 10 minutes. Wait 20 seconds and try "
                          "again, at most three times. Then ask the user.")
 
-    @contextmanager
-    def _open(self, server, address, password, deadline):
-        """Sign in and open the inbox with EXAMINE, which cannot change or mark any message."""
-        client = None
-        try:
-            client = self.client(server)
-            _require_time(deadline)
+    def _messages(self, saved, oldest, site, deadline):
+        """This site's recent messages, newest first; of other senders' messages only the arrival time and sender are asked for."""
+        reading = {"saved": saved, "token": self._reading_token(saved, deadline), "renewed": False}  # One reading token a lookup.
+        # Google's search counts in whole seconds, so it starts a little early; each message's own time decides below.
+        search = {"labelIds": "INBOX", "maxResults": NEWEST, "q": f"after:{int(oldest.timestamp()) - 1}", "fields": "messages/id"}
+        listed = self._read(reading, deadline, "/messages", search).get("messages")
+        for item in listed if isinstance(listed, list) else []:
+            name = item.get("id") if isinstance(item, dict) else None
+            if not _text(name, 100):
+                continue
+            path = "/messages/" + quote(name, safe="")
+            details = self._read(reading, deadline, path, ARRIVAL)
             try:
-                client.login(address, password)
-            except imaplib.IMAP4.error:
-                raise ValueError("The mail server refused this sign-in. Use an app password from your email provider, "
-                                 "not your normal password.") from None
-            _require_time(deadline)
-            if client.select("INBOX", readonly=True)[0] != "OK":
-                raise ValueError("The mail server did not open your inbox.")
-            yield client
-        except (OSError, imaplib.IMAP4.error):
-            raise ValueError("The mail server could not be reached. Check the server and your internet connection.") from None
-        finally:
-            if client is not None:
-                try:
-                    client.logout()
-                except (OSError, imaplib.IMAP4.error):
-                    pass
+                received = datetime.fromtimestamp(int(details["internalDate"]) / 1000, timezone.utc)  # Google's own time, which a sender cannot set.
+                headers = details["payload"]["headers"]
+                sender = parseaddr(next((header["value"] for header in headers if header["name"].lower() == "from"), ""))[1]
+            except (*MALFORMED, ArithmeticError, OSError):
+                continue
+            if received < oldest or not sent_by(sender, site):
+                continue
+            raw = self._read(reading, deadline, path, WHOLE).get("raw")
+            try:
+                prefix = raw[:((MAX_MESSAGE + 2) // 3) * 4]  # Four base64 characters carry three bytes.
+                decoded = base64.urlsafe_b64decode(prefix + "=" * (-len(prefix) % 4))
+                content = message_text(decoded[:MAX_MESSAGE])
+            except MALFORMED:  # One bad message cannot block the others.
+                continue
+            if content:
+                yield received, sender, *content
 
+    def _reading_token(self, saved, deadline):
+        """A short-lived token for reading, kept until shortly before it runs out and then made again with the saved one."""
+        held = self.access
+        if held and held[0] == saved and time.time() < held[2]:  # The wall clock: a token also ages while the Mac sleeps.
+            return held[1]
+        client = google_login.client(self.w)
+        if not client:
+            raise _Refused
+        form = {"client_id": client[0], "client_secret": client[1], "refresh_token": saved, "grant_type": "refresh_token"}
+        status, reply = self._ask(deadline, google_login.TOKEN, form=form)
+        token, lifetime = reply.get("access_token"), reply.get("expires_in")
+        # A refusal that names its reason is Google's final word on this sign-in or its client: expired, revoked, the client
+        # deleted or disabled, an administrator's rule. A busy or failing server answers with another status.
+        if status in (400, 401) and _text(reply.get("error"), 200):
+            raise _Refused
+        if status != 200 or not _text(token):
+            raise ValueError(NOT_OPENED)
+        self.access = (saved, token, time.time() + (min(lifetime, 3600) if type(lifetime) is int else 0) - EARLY)
+        self.renewals += 1
+        return token
 
-def _require_time(deadline):
-    if time.monotonic() > deadline:
-        raise ValueError("The mail server is too slow. Try again later, or ask the user for the code.")
+    def _read(self, reading, deadline, path, query):
+        """Read one Gmail response, treating a vanished message as an empty result."""
+        url = f"{google_login.GMAIL}{path}?{urlencode(query)}"
+        status, reply = self._ask(deadline, url, bearer=reading["token"])
+        if status == 401 and not reading["renewed"]:
+            # Google stopped taking this reading token before its time, as after a long sleep: one new token is made and tried.
+            self.access = None
+            reading.update(token=self._reading_token(reading["saved"], deadline), renewed=True)
+            status, reply = self._ask(deadline, url, bearer=reading["token"])
+        if status == 404:
+            return {}
+        if status != 200:
+            self.access = None  # A reading token that Google turned down is not offered again.
+            raise ValueError(NOT_OPENED)
+        return reply
 
-
-def _client(server):
-    """A verified TLS connection; a server the user typed must be public each time.
-
-    The built-in names skip that check because some VPN and proxy apps answer every name with a placeholder address.
-    """
-    host = server if server in SERVERS.values() else mail_server(server)
-    return imaplib.IMAP4_SSL(host, PORT, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
-
-
-def mail_server(value):
-    """Accept only a public host name, never this Mac or its local network."""
-    host = value.strip().lower()
-    if not re.fullmatch(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
-        raise ValueError("Enter your provider's IMAP server name, such as imap.example.com.")
-    try:
-        addresses = socket.getaddrinfo(host, PORT, type=socket.SOCK_STREAM)
-    except OSError:
-        raise ValueError("The mail server could not be found. Check its name.") from None
-    if any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
-        raise ValueError("The mail server must be on the public internet.")
-    return host
-
-
-MALFORMED = (LookupError, ValueError, AttributeError, TypeError, RecursionError, email.errors.MessageError)  # From parsing.
-
-
-def _messages(client, oldest, site, deadline):
-    """This site's recent messages, newest first; other senders' messages are never read, and none is marked as read."""
-    day = oldest - timedelta(days=1)  # Servers compare SINCE by their own local date.
-    _require_time(deadline)
-    status, data = client.uid("SEARCH", None, "SINCE", f"{day.day:02d}-{MONTHS[day.month - 1]}-{day.year}")
-    if status != "OK":
-        raise ValueError("The mail server could not search your inbox.")
-    for uid in reversed((data[0] or b"").split()[-NEWEST:]):
-        _require_time(deadline)
-        header = _fetch(client, uid, "(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM)]<0.4000>)")
-        arrived = header and imaplib.Internaldate2tuple(header[0])  # The server's own time, which a sender cannot set.
-        if not arrived:
-            continue
-        received = datetime.fromtimestamp(time.mktime(arrived), timezone.utc)
+    def _ask(self, deadline, url, **details):
+        """One call to Google within what is left of the lookup's time."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ValueError(TOO_SLOW)
         try:
-            sender = parseaddr(str(parsed(header[1])["from"] or ""))[1]
-        except MALFORMED:
-            continue
-        if received < oldest or not sent_by(sender, site):
-            continue
-        _require_time(deadline)
-        body = _fetch(client, uid, f"(BODY.PEEK[]<0.{MAX_MESSAGE}>)")
-        try:
-            content = message_text(body[1]) if body else None
-        except MALFORMED:  # One bad message cannot block the others.
-            continue
-        if content:
-            yield received, sender, *content
+            return self.http(url, timeout=min(google_login.TIMEOUT, left), **details)
+        except TimeoutError:
+            raise ValueError(TOO_SLOW) from None
+        except OSError:
+            raise ValueError("The mail server could not be reached. Try again later, or ask the user for the code.") from None
 
 
-def _fetch(client, uid, items):
-    """One message's details, wherever the server puts them in its reply, and its content."""
-    status, data = client.uid("FETCH", uid, items)
-    parts = [part for part in data or [] if part] if status == "OK" else []
-    content = next((part[1] for part in parts if isinstance(part, tuple)), None)
-    details = b" ".join(part[0] if isinstance(part, tuple) else part for part in parts)
-    return None if content is None else (details, content)
+def _text(value, limit=4096):
+    """Whether Google sent this field as text of a believable length."""
+    return isinstance(value, str) and 0 < len(value) <= limit

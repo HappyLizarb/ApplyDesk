@@ -2,9 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const {createRequire} = require('node:module');
-const load = process.env.APPLYDESK_NODE_MODULES ? createRequire(path.join(process.env.APPLYDESK_NODE_MODULES, '__test__.cjs')) : require;
-const {chromium} = load('playwright');
+const {chromium} = require('./chrome.cjs');
 const origin = 'http://127.0.0.1:63498', web = path.resolve(__dirname, '../web');
 // The server refuses deletion while the agent has an application form open.
 const jobInProgress = 'Your agent is applying to a job. Try again once it records that job\'s outcome, or after it ends the run.';
@@ -13,7 +11,7 @@ const jobInProgress = 'Your agent is applying to a job. Try again once it record
 function workspace() {
   const resume = {id: 'resume', kind: 'resume', filename: 'Resume <example>.pdf', category: 'Publishing', role: 'Publishing', years: '0', levels: ['Entry level'], image_paths: ['resume/page.png'], source_path: 'resume/original.pdf', pdf_path: 'resume/original.pdf'};
   return {
-    resumes: [resume], documents: [], tasks: [], profile_schema: 15,
+    resumes: [resume], documents: [], tasks: [],
     profile: {identity: {city: ''}, education: [], experiences: [], projects: [], authorizations: [], websites: [], skills: [],
       industries: [{name: 'Publishing', years: '0', levels: ['Entry level']}], preferences: {levels: ['Entry level'], disability: 'unknown', veteran: 'unknown'}, confirmed: true},
     jobs: [{id: 'job', company: 'Example', title: 'Publishing Assistant', status: 'submitted', resume_id: 'resume', cover_state: 'not_required', history: []}],
@@ -48,9 +46,18 @@ async function routeWrite(route,fixture,url) {
   const request=route.request();
   const data = request.postDataJSON();
   fixture.writes.push({path: url.pathname, data});
-  if (url.pathname === '/api/choose-resume') {
-    fixture.data.tasks=[{id:'choose-resume',status:'done',result:{selected:!!fixture.picked}}];
-    return route.fulfill({json:{task:'choose-resume'}});
+  // A resume import is a background task. A replacement takes the earlier file's row and keeps what the row says it is for.
+  if (url.pathname === '/api/import' && data.kind === 'resume') {
+    const id='upload-'+fixture.writes.length;
+    const record={id,kind:'resume',filename:data.filename,image_paths:[id+'/page.png'],source_path:id+'/original.pdf'};
+    const replaced=fixture.data.resumes.find(item=>item.id===data.replace);
+    if(fixture.failImport)fixture.data.tasks=[{id:'import',status:'error',message:fixture.failImport}];
+    else {
+      if(replaced)Object.assign(replaced,record);
+      else fixture.data.resumes.push({...record,category:'General',role:'',years:'',levels:[]});
+      fixture.data.tasks=[{id:'import',status:'done',result:record}];
+    }
+    return route.fulfill({json:{task:'import'}});
   }
   if (url.pathname === '/api/resume/details') {
     if (fixture.failDetails) return route.fulfill({status: 400, json: {error: 'Details refused.'}});
@@ -66,6 +73,7 @@ async function routeWrite(route,fixture,url) {
     if (fixture.failDelete) return route.fulfill({status: 400, json: {error: jobInProgress}});
     fixture.data.resumes = fixture.data.resumes.filter(item => item.id !== data.document_id);
     fixture.data.uploads=(fixture.data.uploads||[]).filter(item=>item.id!==data.document_id);
+    for(const row of fixture.data.profile.education)if(row.transcript_id===data.document_id)row.transcript_id='';
     if(fixture.data.profile.transcript_id===data.document_id)fixture.data.profile.transcript_id=null;
     fixture.data.jobs.forEach(job=>{if(job.resume_id===data.document_id)job.resume_id=null;});
     return route.fulfill({json: {removed: true, cleanup_pending: false}});
@@ -78,7 +86,9 @@ async function deletionChecks(page, fixture) {
   await page.goto(origin + '/#profile');
   await page.waitForSelector('[data-delete-document="resume"]');
   await page.click('[data-delete-document="resume"]');
-  assert.ok((await page.locator('#modal').textContent()).includes('Resume <example>.pdf'));
+  const question = await page.locator('#modal').textContent();
+  assert.ok(question.includes('Resume <example>.pdf'));
+  assert.ok(question.includes('delete its copy and previews. Application history and saved profile facts will stay; forms already filled with this file will need input.'));
   assert.equal(await page.locator('#modal example').count(), 0);
   await page.click('#delete-document-cancel');
   assert.equal(fixture.writes.length, 0);
@@ -94,7 +104,7 @@ async function deletionChecks(page, fixture) {
   assert.equal(fixture.data.jobs[0].resume_id, null);
 }
 
-// Extra row actions must fit in both themes without horizontal page overflow.
+// A resume's three row actions must share one line in both themes without horizontal page overflow.
 async function layoutChecks(page, fixture) {
   fixture.data = workspace();
   for (const width of [1440, 390]) for (const theme of ['light', 'dark']) {
@@ -104,11 +114,15 @@ async function layoutChecks(page, fixture) {
     await page.reload();
     await page.waitForSelector('[data-delete-document="resume"]');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Document overflow: ${width}, ${theme}`);
+    const actions = await page.locator('[data-files="resumes"] .file-head').first().getByRole('button')
+      .evaluateAll(buttons => buttons.map(button => ({text: button.textContent, ...button.getBoundingClientRect().toJSON()})));
+    assert.deepEqual(actions.map(action => action.text), ['Preview', 'Replace', 'Delete']);
+    assert.ok(actions.every((action, index) => action.y === actions[0].y && action.right <= width && (!index || action.left >= actions[index - 1].right)), `Row actions: ${width}, ${theme}`);
     await screenshot(page,`documents-${width}-${theme}.png`);
   }
 }
 
-// The board and detail view open the recorded attachment even when the library choice differs.
+// The job window, not the board, opens the recorded resume even when the library choice differs.
 async function readOnlyDocumentChecks(page, fixture) {
   const archived={id:'archive',kind:'document',title:'Earlier resume',document_type:'resume',
     image_paths:['archive/page.png'],pdf_path:'archive/record.pdf',docx_path:'archive/record.docx'};
@@ -118,7 +132,10 @@ async function readOnlyDocumentChecks(page, fixture) {
   await page.goto(origin+'/#applications');
   await page.reload();
   const before=fixture.writes.length;
-  await page.locator('tr [data-doc="archive"]').click();
+  await page.click('[data-detail="job"]');
+  assert.deepEqual(await page.locator('thead th').allTextContents(),['Company','Role','Compensation','Cover letter','Account','Status','']);
+  assert.equal(await page.locator('tr [data-doc]').count(),0);
+  await page.locator('#modal [data-doc="archive"]').click();
   await page.waitForFunction(()=>document.querySelector('.document-page')?.naturalWidth===1);
   assert.equal(await page.getByRole('heading',{name:'Earlier resume'}).count(),1);
   assert.equal(await page.getByRole('link',{name:'Download PDF'}).getAttribute('download'),'Earlier resume.pdf');
@@ -126,21 +143,77 @@ async function readOnlyDocumentChecks(page, fixture) {
   assert.equal(fixture.writes.length,before);
   fixture.data.documents=[];
   await page.reload();
-  await page.getByText('Earlier resume.pdf · removed').waitFor();
+  await page.click('[data-detail="job"]');
+  await page.locator('#modal').getByText('Earlier resume.pdf · removed').waitFor();
+  assert.equal(await page.locator('#modal [data-doc]').count(),0);
 }
 
-// Selection and cancellation pass no path or bytes through the web interface.
-async function resumePickerChecks(page,fixture) {
+// The board opens a letter written for a job and says whether the application used it; other rows show a dash.
+async function coverLetterChecks(page, fixture) {
+  // The record as the service saves a generated letter: a document with its own PDF and DOCX, and no uploaded original.
+  const letter={id:'letter',kind:'document',document_type:'cover_letter',job_id:'job',title:'Example Applicant Cover Letter',
+    filename:'Example Applicant Cover Letter.pdf',image_paths:['letter/page.png'],pdf_path:'letter/preview/letter.pdf',docx_path:'letter/letter.docx'};
+  const cell=page.locator('tbody tr td:nth-child(4)');
+  fixture.data=workspace();
+  fixture.data.documents=[letter];
+  await page.goto(origin+'/#applications');
+  await page.reload();
+  await cell.getByText('—',{exact:true}).waitFor();
+  // The cell holds the link alone, whether or not the application used the letter.
+  for(const cover_state of ['generated','used']){
+    Object.assign(fixture.data.jobs[0],{cover_id:'letter',cover_state});
+    await page.reload();
+    await cell.locator('[data-doc="letter"]').waitFor();
+    assert.equal((await cell.textContent()).trim(),'View letter');
+  }
+  await cell.locator('[data-doc="letter"]').click();
+  await page.getByRole('heading',{name:'Example Applicant Cover Letter',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Download PDF',exact:true}).getAttribute('download'),'Example Applicant Cover Letter.pdf');
+  assert.equal(await page.getByRole('link',{name:'Download DOCX',exact:true}).getAttribute('download'),'Example Applicant Cover Letter.docx');
+  await page.locator('#modal .close').click();
+  fixture.data.documents=[];
+  await page.reload();
+  await cell.getByText('—',{exact:true}).waitFor();
+}
+
+// Add and Replace send the chosen file as an import; neither saves a resume's details nor un-confirms the profile.
+async function resumeUploadChecks(page,fixture) {
   fixture.data=workspace();
   await page.goto(origin+'/#profile');
   await page.reload();
-  for(const selected of [false,true]){
-    fixture.picked=selected;
-    await page.click('#add-resume');
-    await page.waitForFunction(()=>!document.querySelector('#add-resume').disabled);
-    assert.deepEqual(fixture.writes.at(-1),{path:'/api/choose-resume',data:{}});
-    if(selected)await page.getByText('Resume added.').waitFor();
-  }
+  const area=page.locator('[data-files="resumes"]'),row=area.locator('[data-resume]').first(),names=area.locator('.file-head strong');
+  const before=fixture.writes.length;
+  const choose=async(button,name)=>{
+    const chooser=page.waitForEvent('filechooser');
+    await button.click();
+    await (await chooser).setFiles({name,mimeType:'application/pdf',buffer:Buffer.from(name)});
+  };
+  const sent=(name,details={})=>({path:'/api/import',data:{...details,filename:name,kind:'resume',data:Buffer.from(name).toString('base64')}});
+  assert.equal(await area.locator('input[type=file]').getAttribute('accept'),'.pdf,.docx');
+  assert.equal(await area.locator('input[type=file]').isVisible(),false);
+  assert.equal(await area.locator('.resume-row input[type=file]').count(),0);
+  await choose(page.locator('#add-resume'),'Second <resume>.pdf');
+  await page.getByText('Resume added.',{exact:true}).waitFor();
+  assert.deepEqual(fixture.writes.at(-1),sent('Second <resume>.pdf'));
+  assert.deepEqual(await names.allTextContents(),['Resume <example>.pdf','Second <resume>.pdf']);
+  await choose(area.getByRole('button',{name:'Replace Resume <example>.pdf',exact:true}),'Newer.pdf');
+  await page.getByText('Resume replaced.',{exact:true}).waitFor();
+  assert.deepEqual(fixture.writes.at(-1),sent('Newer.pdf',{replace:'resume'}));
+  assert.deepEqual(await names.allTextContents(),['Newer.pdf','Second <resume>.pdf']);
+  // The new file stays in the earlier one's row, for the same kind of job.
+  assert.equal(await row.locator('[data-detail-role]').inputValue(),'Publishing');
+  assert.deepEqual(await row.locator('.level-tag').allTextContents(),['Entry level']);
+  assert.deepEqual(fixture.writes.slice(before).map(write=>write.path),['/api/import','/api/import']);
+  assert.equal(await page.locator('[data-profile-confirmation]').first().textContent(),'Confirmed');
+  assert.equal(await page.locator('[name=confirmed]').isChecked(),true);
+  // A refused import says why and adds nothing.
+  fixture.failImport='Cannot read or preview this resume. Upload a readable PDF or DOCX.';
+  await choose(page.locator('#add-resume'),'Third.pdf');
+  await page.locator('#toast.danger').getByText(fixture.failImport,{exact:true}).waitFor();
+  fixture.failImport='';
+  assert.equal(await names.count(),2);
+  fixture.data=workspace();
+  await page.reload();
   await fileEditChecks(page,fixture);
 }
 
@@ -193,7 +266,7 @@ async function fileEditChecks(page,fixture) {
 // Every suite exercises the shipped page through an isolated Chrome profile and local routes.
 function browserTest(name,{fixture,route=routeRequest,viewport},checks) {
   test(name,async()=>{
-    const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true}),errors=[];
+    const browser=await chromium.launch(),errors=[];
     try {
       const page=await browser.newPage({viewport});
       page.on('pageerror',error=>errors.push(error.message));
@@ -215,11 +288,11 @@ async function screenshot(target,filename,options={}) {
   await target.screenshot({...options,path:path.join(directory,filename)});
 }
 
-// A required letter shows the existing Needs input status and its reason in details.
-async function requiredLetterChecks(page, fixture) {
+// A job that needs input shows that status on the board and its reason in the job window.
+async function needsInputChecks(page, fixture) {
   fixture.data = workspace();
-  const issue='This application requires a cover letter. Continue it manually; letter generation is unavailable.';
-  Object.assign(fixture.data.jobs[0],{status:'needs_review',cover_state:'required',exceptions:[issue]});
+  const issue='Your profile changed after this form was filled. Check its answers.';
+  Object.assign(fixture.data.jobs[0],{status:'needs_review',exceptions:[issue]});
   await page.goto(origin + '/#applications');
   await page.reload();
   await page.locator('[data-filter="needs_review"]').click();
@@ -232,12 +305,13 @@ async function requiredLetterChecks(page, fixture) {
 module.exports={workspace,routeRequest,origin,browserTest,screenshot};
 if(require.main===module){
   const fixture={data:workspace(),writes:[],failDelete:false};
-  browserTest('Documents, attachments, resume picker and responsive layouts',
+  browserTest('Documents, attachments, resume uploads and responsive layouts',
     {fixture,viewport:{width:1440,height:950}},async page=>{
       await deletionChecks(page,fixture);
       await layoutChecks(page,fixture);
       await readOnlyDocumentChecks(page,fixture);
-      await resumePickerChecks(page,fixture);
-      await requiredLetterChecks(page,fixture);
+      await coverLetterChecks(page,fixture);
+      await resumeUploadChecks(page,fixture);
+      await needsInputChecks(page,fixture);
     });
 }

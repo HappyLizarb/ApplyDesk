@@ -1,59 +1,85 @@
-import {state,h,icon,asset,api,refresh,busy,toast,modal,task,upload} from './ui.js';
+import {state,h,icon,asset,api,refresh,busy,toast,modal,upload} from './ui.js';
 import {levelPicker,updateLevelTags} from './profile-controls.js';
 
-// Profile places these two areas; each redraws alone, so unsaved profile edits stay untouched.
-export const fileArea=kind=>`<div class="profile-detail-list" data-files="${kind}"></div>`;
+// Index each stored file once. Uploaded filenames take precedence over resume and generated document metadata.
+export function availableDocuments() {
+  const {documents=[],resumes=[],uploads=[]}=state.data;
+  return new Map([...documents,...resumes,...uploads].map(record=>[record.id,record]));
+}
 
-export function bindFiles(form) {
+// File controls redraw without replacing unsaved profile fields.
+export function bindFiles(form,changed) {
   for(const area of form.querySelectorAll('[data-files]')){
     // Files save at once, so using them must not turn the profile into an unconfirmed draft.
     for(const type of ['input','change'])area.addEventListener(type,event=>event.stopPropagation());
   }
-  drawFiles(form);
+  drawFiles(form,changed);
 }
 
-function drawFiles(form) {
+// Redraw only the file areas, including schools with unsaved edits.
+function drawFiles(form,changed) {
   if(!form.isConnected)return;
-  const redraw=()=>drawFiles(form);
-  const saved=async message=>{await refresh();redraw();toast(message);};
-  const resumes=form.querySelector('[data-files="resumes"]'),transcript=form.querySelector('[data-files="transcript"]');
-  resumes.innerHTML=resumeMarkup();transcript.innerHTML=transcriptMarkup();
-  resumes.querySelector('#add-resume').onclick=event=>busy(event.currentTarget,async()=>{
-    if((await task('choose-resume',{}))?.selected)await saved('Resume added.');
-  });
+  const schools=[...form.querySelectorAll('[data-school]')];
+  const linked=new Set(schools.map(school=>school.dataset.transcript).filter(Boolean));
+  const redraw=deleted=>{
+    if(deleted){
+      for(const school of schools)if(school.dataset.transcript===deleted)school.dataset.transcript='';
+      changed(false);
+    }
+    drawFiles(form,changed);
+  };
+  const resumes=form.querySelector('[data-files="resumes"]');
+  resumes.innerHTML=resumeMarkup();
+  bindResumePicker(resumes,redraw);
   resumes.querySelectorAll('[data-resume]').forEach(bindResume);
-  transcript.querySelector('#transcript-upload').onchange=event=>importTranscript(event.target,saved);
-  showTranscript(transcript,state.data.profile.transcript_id);
-  for(const area of [resumes,transcript]){
+  const available=(state.data.uploads||[]).filter(file=>file.kind==='transcript'&&!linked.has(file.id));
+  for(const school of schools)bindTranscript(school,available,changed,redraw);
+  for(const area of form.querySelectorAll('[data-files]')){
     area.querySelectorAll('[data-document]').forEach(button=>button.onclick=()=>openEditor(button.dataset.document,redraw));
     area.querySelectorAll('[data-delete-document]').forEach(button=>button.onclick=()=>deleteDocument(button.dataset.deleteDocument,redraw));
   }
 }
 
-// Uploaded resumes remain unchanged; the details beside each say which jobs it is for.
+// Each resume keeps its file as uploaded; the details beside it say which jobs it is for. The file picker stays outside the rows, where a change would save those details.
 function resumeMarkup() {
-  const {resumes=[],uploads=[],profile:{transcript_id:transcriptId}}=state.data;
-  const activeIds=new Set(resumes.map(record=>record.id));
-  const other=uploads.filter(record=>!activeIds.has(record.id)&&record.id!==transcriptId);
+  const {resumes=[]}=state.data;
   return `<div class="panel-heading"><h3>Resumes</h3></div>
     ${resumes.map(resumeRow).join('')||'<p class="muted small">No resumes yet.</p>'}
     <button type="button" class="quiet profile-add" id="add-resume">Add resume</button>
-    ${other.length?`<h4>Other uploads</h4>${other.map(record=>fileHead(record,otherKinds[record.kind]||'Document')).join('')}`:''}`;
+    <input type="file" hidden accept=".pdf,.docx" aria-label="Resume">`;
 }
 
-const otherKinds={profile:'Profile',transcript:'Transcript',resume:'Resume',cover_template:'Saved template',resume_template:'Saved template'};
+// Add and every Replace open the same picker; the button that was clicked says which resume the file is for.
+function bindResumePicker(area,redraw) {
+  const input=area.querySelector('input[type=file]'),add=area.querySelector('#add-resume');
+  let clicked=add;
+  const pick=button=>{clicked=button;input.click();};
+  add.onclick=()=>pick(add);
+  area.querySelectorAll('[data-replace-resume]').forEach(button=>button.onclick=()=>pick(button));
+  input.onchange=()=>{
+    const [file]=input.files,replace=clicked.dataset.replaceResume;
+    input.value='';
+    if(file)busy(clicked,async()=>{
+      // Details typed just before are saved first, while the resume they name still exists.
+      await saves;
+      await upload(file,'resume',replace?{replace}:{});
+      redraw();toast(replace?'Resume replaced.':'Resume added.');
+    });
+  };
+}
 
-// The file's name and actions share one line.
-function fileHead(record,kind='') {
+// The file's name and actions share one line. Only a resume is replaced here; a school has its own button for its transcript.
+function fileHead(record,replaceable=false) {
   const id=h(record.id),name=h(record.filename||record.title);
-  return `<div class="file-head">${icon('document')}<strong>${name}</strong>${kind?`<span class="muted small">${h(kind)}</span>`:''}
-    <button type="button" class="quiet" data-document="${id}" aria-label="Preview ${name}">Preview</button><button type="button" class="quiet danger" data-delete-document="${id}" aria-label="Delete ${name}">Delete</button></div>`;
+  const replace=replaceable?`<button type="button" class="quiet" data-replace-resume="${id}" aria-label="Replace ${name}">Replace</button>`:'';
+  return `<div class="file-head">${icon('document')}<strong>${name}</strong>
+    <button type="button" class="quiet" data-document="${id}" aria-label="Preview ${name}">Preview</button>${replace}<button type="button" class="quiet danger" data-delete-document="${id}" aria-label="Delete ${name}">Delete</button></div>`;
 }
 
 // Blank details are a valid choice: the agent then treats the resume as general purpose.
 function resumeRow(record) {
   const name=h(record.filename||record.title),years=String(record.years??'');
-  return `<div class="resume-row" data-resume="${h(record.id)}">${fileHead(record)}
+  return `<div class="resume-row" data-resume="${h(record.id)}">${fileHead(record,true)}
     <div class="profile-list-row resume-details"><div class="list-primary"><input data-detail-role value="${h(record.role)}" placeholder="Any job · general purpose" aria-label="Kind of job for ${name}" maxlength="200"></div>
     <span aria-hidden="true">·</span><div class="list-secondary"><input data-detail-years value="${h(years)}" inputmode="decimal" size="${Math.max(2,years.length)}" placeholder="0" aria-label="Years of experience for ${name}" maxlength="50"><span>years</span></div>
     <div class="role-levels">${levelPicker(record.levels||[])}</div></div></div>`;
@@ -78,30 +104,44 @@ function bindResume(row) {
   row.onkeydown=event=>{if(event.key==='Enter'&&event.target.matches('[data-detail-role],[data-detail-years]')){event.preventDefault();event.target.blur();}};
 }
 
-function transcriptMarkup() {
-  const id=state.data.profile.transcript_id;
-  return `<div class="panel-heading"><h3>Transcript · optional</h3></div><input type="file" id="transcript-upload" accept=".pdf,.docx" aria-label="Transcript">
-    <p id="transcript-status" data-transcript-id="${h(id||'')}" class="field-help">${id?'Saved locally.':'No transcript uploaded.'}</p>
-    ${id?`<button type="button" class="quiet danger" data-delete-document="${h(id)}">Delete transcript</button>`:''}`;
+// Reuse the resume file row. A hidden native picker accepts the same document formats.
+function bindTranscript(school,available,changed,redraw) {
+  const area=school.querySelector('[data-files="transcript"]');
+  const {school:id,transcript}=school.dataset;
+  const saved=state.data.profile.education.find(row=>row.school_id===id);
+  const file=state.data.uploads?.find(record=>record.id===transcript);
+  const pending=transcript&&transcript!==saved?.transcript_id;
+  const choices=available.map(item=>`<option value="${h(item.id)}">${h(item.filename)}</option>`).join('');
+  area.innerHTML=`<div class="panel-heading"><h3>Transcript · optional</h3>
+      <button type="button" class="quiet profile-add" data-pick-transcript>${file?'Replace':'Add'} transcript</button></div>
+    <input type="file" hidden accept=".pdf,.docx" aria-label="Transcript">
+    ${file?fileHead(file):'<p class="muted small">No transcript yet.</p>'}
+    ${!file&&choices?`<select aria-label="Use a saved transcript"><option value="">Use a saved transcript…</option>${choices}</select>`:''}
+    ${pending?'<p class="muted small">Save profile to link this transcript. <button type="button" class="quiet" data-undo-link>Undo</button></p>':''}`;
+  const assign=identity=>{
+    school.dataset.transcript=identity;
+    const current=state.data.profile.education.find(row=>row.school_id===id);
+    changed(identity!==(current?.transcript_id||''));
+    redraw();
+  };
+  const input=area.querySelector('input'),button=area.querySelector('[data-pick-transcript]');
+  button.onclick=()=>input.click();
+  input.onchange=()=>importTranscript(input,button,saved,assign);
+  const select=area.querySelector('select');
+  if(select)select.onchange=()=>{if(select.value)assign(select.value);};
+  if(pending)area.querySelector('[data-undo-link]').onclick=()=>assign(saved?.transcript_id||'');
 }
 
-// Transcript imports use the existing server-owned profile attachment, without a profile save.
-function importTranscript(input,saved) {
+// A saved school's file changes immediately. New schools link a verified upload on profile save.
+function importTranscript(input,button,saved,assign) {
   if(!input.files[0])return;
-  return busy(input,async()=>{
-    try {await upload(input.files[0],'transcript');await saved('Transcript saved locally.');}
-    finally {input.value='';}
+  return busy(button,async()=>{
+    try {
+      const record=await upload(input.files[0],'transcript',{school_id:saved?.school_id||''});
+      assign(record.id);
+      toast(saved?'Transcript saved locally.':'File uploaded. Save profile to link it to this school.');
+    } finally {input.value='';}
   });
-}
-
-// Resolve saved transcript links through their document records, never guessed paths.
-async function showTranscript(root,identity) {
-  if(!identity)return;
-  try {
-    const document=await api('document?id='+encodeURIComponent(identity));
-    const target=root.querySelector('#transcript-status');
-    if(target?.dataset.transcriptId===identity)target.innerHTML=`<a href="${asset(document.source_path)}" target="_blank" rel="noopener">${h(document.filename)}</a>`;
-  } catch(error){toast(error.message,true);}
 }
 
 // Saved documents remain available for preview and download without customization tools.
@@ -122,7 +162,8 @@ export async function openEditor(id,afterDelete=()=>window.dispatchEvent(new Has
   const files=uploaded?[[document.source_path,document.filename,'Download original']]:[
     [document.pdf_path,title+'.pdf','Download PDF'],[document.docx_path,title+'.docx','Download DOCX']];
   const footer=files.filter(([path])=>path).map(([path,name,label])=>`<a href="${asset(path)}" download="${h(name)}">${label}</a>`).join(' · ');
-  const dialog=modal(title,body,footer+'<button class="quiet danger" id="delete-preview-file">Delete file</button>','editor-dialog');
+  // The download links stay together at one end, with Delete at the other.
+  const dialog=modal(title,body,`<span>${footer}</span><button class="quiet danger" id="delete-preview-file">Delete file</button>`,'editor-dialog');
   for(const page of dialog.querySelectorAll('.document-page')){
     const unavailable=()=>{page.hidden=true;dialog.querySelector('.preview-status').hidden=false;};
     page.onerror=unavailable;
@@ -133,15 +174,15 @@ export async function openEditor(id,afterDelete=()=>window.dispatchEvent(new Has
 
 // A shared explicit action removes the selected file while preserving application history.
 async function deleteDocument(identity,afterDelete) {
-  let record=[...(state.data.uploads||[]),...(state.data.resumes||[]),...(state.data.documents||[])].find(item=>item.id===identity);
+  let record=availableDocuments().get(identity);
   try {record??=await api('document?id='+encodeURIComponent(identity));}
   catch(error){toast(error.message,true);return;}
-  const dialog=modal('Delete file',`<div class="modal-body"><p>Delete <strong>${h(record.filename||record.title)}</strong>?</p><p class="muted small">${record.kind==='resume'?'ApplyDesk will remove the resume from its library and delete its private previews.':'The stored file and previews will be removed.'} Application history and saved profile facts will stay; affected drafts will need input.</p></div>`,
+  const dialog=modal('Delete file',`<div class="modal-body"><p>Delete <strong>${h(record.filename||record.title)}</strong>?</p><p class="muted small">${record.kind==='resume'?'ApplyDesk will remove the resume from its library and delete its copy and previews.':'The stored file and previews will be removed.'} Application history and saved profile facts will stay; forms already filled with this file will need input.</p></div>`,
     '<button id="delete-document-cancel">Cancel</button><button id="delete-document-confirm" class="danger">Delete</button>');
   dialog.querySelector('#delete-document-cancel').onclick=()=>dialog.close();
   dialog.querySelector('#delete-document-confirm').onclick=event=>busy(event.target,async()=>{
     const result=await api('document/delete',{document_id:identity});
-    await refresh();dialog.close();afterDelete?.();
+    await refresh();dialog.close();afterDelete?.(identity);
     toast(result.cleanup_pending?'File removed. Disk cleanup will finish when ApplyDesk restarts.':'File deleted.');
   });
 }

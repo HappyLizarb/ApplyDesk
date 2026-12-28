@@ -25,14 +25,17 @@ async function addChecks(page) {
   assert.equal(await page.locator('[data-row="authorizations"]').nth(1).locator('[data-us-status]').isVisible(),false);
 }
 
+// Each of the five sections carries one chip; optional disclosures are part of Personal details and have none of their own.
+const chips=text=>Array(5).fill(text);
+
 // Confirmation tags only claim saved, explicitly reviewed profile facts.
 async function confirmationChecks(page) {
   await page.locator('[name=confirmed]').check();
-  assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),Array(6).fill('Draft'));
+  assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Draft'));
   await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelectorAll('[data-profile-confirmation].ready').length===6);
+  await page.waitForFunction(()=>document.querySelectorAll('[data-profile-confirmation].ready').length===5);
   await page.reload();
-  assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),Array(6).fill('Confirmed'));
+  assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Confirmed'));
 }
 
 // Cancellation preserves other edits, and choosing a status changes only the unsaved draft.
@@ -46,8 +49,12 @@ async function statusChecks(page,fixture) {
   assert.equal(await page.locator('[name="authorizations.0.immigration_status"]').inputValue(),'');
   assert.equal(await page.locator('[name="identity.legal_name"]').inputValue(),'Unsaved Example');
   await page.locator('[data-row="authorizations"]').first().locator('[data-us-status]').click();
-  await page.locator('#us-immigration-status').selectOption('f1_opt');
-  await page.locator('#us-work-restrictions').fill('Work related to my field of study.');
+  const choice=page.locator('#us-immigration-status'),notes=page.locator('#us-work-restrictions');
+  for(const value of ['','permanent_resident','f1_cpt','f1_stem_opt','f1_opt']){
+    await choice.selectOption(value);
+    assert.equal(await notes.isVisible(),false);
+    assert.equal(await dialog.locator('[data-clearances]').isVisible(),false);
+  }
   await page.locator('[data-use-status]').click();
   assert.equal(fixture.writes.length,1);
   assert.equal(await page.locator('[name="confirmed"]').isChecked(),false);
@@ -58,21 +65,25 @@ async function statusChecks(page,fixture) {
   await page.reload();
   assert.equal(await dialog.isVisible(),false);
   await page.locator('[data-row="authorizations"]').first().locator('[data-us-status]').click();
-  assert.equal(await page.locator('#us-work-restrictions').inputValue(),'Work related to my field of study.');
-  await page.locator('#us-immigration-status').selectOption('other_work_authorized');
-  await page.locator('#us-work-restrictions').fill('Example user-provided details');
+  assert.equal(await notes.isVisible(),false);
+  await choice.selectOption('other_unsure');
+  assert.equal(await notes.isVisible(),true);
+  await notes.fill('Example user-provided details');
+  await choice.selectOption('other_work_authorized');
+  assert.equal(await notes.isVisible(),true);
+  assert.equal(await notes.inputValue(),'Example user-provided details');
   await page.locator('[data-use-status]').click();
 }
 
-// A citizen or national gets a second window, where a No answer and active clearances exclude each other.
+// The popup is a child of the status dialog. Cancel in either dialog preserves the outer draft.
 async function clearanceChecks(page,fixture) {
   const row=page.locator('[data-row="authorizations"]').first(),dialog=page.locator('#modal');
-  const button=row.locator('[data-clearances]'),box=name=>dialog.getByRole('checkbox',{name,exact:true});
-  assert.equal(await button.isVisible(),false);
+  const button=dialog.locator('[data-clearances]'),box=name=>dialog.getByRole('checkbox',{name,exact:true});
+  assert.equal(await row.locator('[data-clearances]').count(),0);
   await row.locator('[data-us-status]').click();
   await page.locator('#us-immigration-status').selectOption('us_citizen');
-  await page.locator('[data-use-status]').click();
   await page.locator('[data-use-clearances]').waitFor({state:'visible'});
+  assert.equal(await dialog.locator('dialog[open]').count(),1);
   await box('Previously held - now inactive').check();await box('No - eligible and willing to get one').check();
   await box('Secret').check();await box('DOE Q').check();
   assert.equal(await box('No - eligible and willing to get one').isChecked(),false);
@@ -81,22 +92,44 @@ async function clearanceChecks(page,fixture) {
   await box('Previously held - now inactive').uncheck();
   await page.locator('[data-use-clearances]').click();
   assert.equal(await button.textContent(),'Secret, DOE Q');
+  assert.equal(await row.locator('[name$=".clearances"]').inputValue(),'');
+  assert.equal(await page.locator('#us-work-restrictions').isVisible(),false);
+  await screenshot(dialog,'status-with-clearances.png');
+  await page.locator('[data-use-status]').click();
+  assert.equal(await row.locator('[name$=".restrictions"]').inputValue(),'');
   await page.locator('#profile-form [type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
   assert.deepEqual(fixture.data.profile.authorizations[0].clearances,['Secret','DOE Q']);
   await page.reload();
+  await row.locator('[data-us-status]').click();
   await button.click();
   assert.equal(await box('Secret').isChecked(),true);
   await box('No - not seeking one').check();
   assert.equal(await dialog.locator('input:checked').count(),1);
   await page.locator('[data-cancel-clearances]').click();
   assert.equal(await button.textContent(),'Secret, DOE Q');
+}
+
+// US national gets the same prompt. Neither child edits nor a cancelled new status change the outer row.
+async function nationalChecks(page){
+  const row=page.locator('[data-row="authorizations"]').first(),dialog=page.locator('#modal');
+  await page.locator('#us-immigration-status').selectOption('us_national');
+  await dialog.locator('dialog[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.locator('dialog').waitFor({state:'detached'});
+  assert.equal(await dialog.isVisible(),true);
+  await dialog.locator('[data-clearances]').click();
+  await dialog.getByRole('checkbox',{name:'No - not seeking one'}).check();
+  await page.locator('[data-use-clearances]').click();
+  await page.locator('[data-cancel-status]').click();
+  assert.equal(await row.locator('[name$=".immigration_status"]').inputValue(),'us_citizen');
+  assert.equal(await row.locator('[name$=".clearances"]').inputValue(),'Secret,DOE Q');
   await row.locator('[data-us-status]').click();
   await page.locator('#us-immigration-status').selectOption('permanent_resident');
+  assert.equal(await dialog.locator('[data-clearances]').isVisible(),false);
   await page.locator('[data-use-status]').click();
   assert.equal(await dialog.isVisible(),false);
-  assert.equal(await button.isVisible(),false);
-  assert.equal(await page.locator('[name="authorizations.0.clearances"]').inputValue(),'');
+  assert.equal(await row.locator('[name$=".clearances"]').inputValue(),'');
 }
 
 // Inactive US details cannot linger after a country or sponsorship change.
@@ -108,8 +141,8 @@ async function clearingChecks(page) {
   await page.locator('#modal').waitFor({state:'visible'});
   assert.equal(await page.locator('#us-immigration-status').inputValue(),'');
   await page.locator('#us-immigration-status').selectOption('us_citizen');
-  await page.locator('[data-use-status]').click();
   await page.locator('[data-cancel-clearances]').click();
+  await page.locator('[data-use-status]').click();
   await page.locator('[name="authorizations.0.sponsorship_required"]').selectOption('yes');
   assert.equal(await page.locator('[name="authorizations.0.immigration_status"]').inputValue(),'');
   assert.equal(await page.locator('[data-row="authorizations"]').first().locator('[data-us-status]').isVisible(),false);
@@ -123,6 +156,10 @@ async function visualChecks(page) {
     if(!await page.locator('#modal').isVisible())await page.locator('[data-row="authorizations"]').first().locator('[data-us-status]').click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     const box=await page.locator('#modal').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width);
+    await page.locator('#us-immigration-status').selectOption('us_national');
+    const nested=await page.locator('#modal dialog[open]').boundingBox();
+    assert.ok(nested.x>=0&&nested.x+nested.width<=width&&nested.y+nested.height<=900);
+    await page.locator('[data-cancel-clearances]').click();
     await screenshot(page,`authorization-${width}-${theme}.png`);
     await page.locator('[data-cancel-status]').click();
   }
@@ -134,11 +171,58 @@ async function veteranChecks(page,fixture) {
   const protectedStatus=page.locator('[name=veteran]');
   await service.selectOption('yes');
   await protectedStatus.selectOption('yes');
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    const first=await service.boundingBox(),second=await protectedStatus.boundingBox();
+    assert.ok(Math.abs(first.y-second.y)<1&&Math.abs(first.width-second.width)<1);
+    assert.ok(first.x+first.width<second.x&&second.x+second.width<=width);
+    if(width===1440){
+      const box=name=>page.locator(`[name=${name}]`).boundingBox(),bottom=item=>item.y+item.height;
+      const inRow=items=>items.every((item,index)=>Math.abs(bottom(item)-bottom(items[0]))<1&&(!index||item.x>items[index-1].x))&&items.at(-1).x+items.at(-1).width<=width;
+      // Optional information is one row: age, the license, the salary with its currency, and relocation.
+      const information=[await box('age_18_or_older'),await box('drivers_license'),await box('minimum_salary_currency'),await box('minimum_salary'),await box('willing_to_relocate')];
+      assert.ok(inRow(information));
+      // The disclosures start with disability, then Hispanic / Latino before race and ethnicity, gender and pronouns.
+      const top=[await box('disability'),await box('hispanic'),await box('race'),await box('ethnicity'),await box('gender'),await box('pronouns')];
+      assert.ok(inRow(top)&&top[0].y>information[0].y&&Math.abs(top[0].x-information[0].x)<1);
+      // Disciplinary action and the veteran questions, each with its follow-up, are the last row.
+      const action=await box('disciplinary_action');
+      assert.ok(action.y>top[0].y&&Math.abs(action.y-first.y)<1&&Math.abs(action.x-top[0].x)<1&&action.x+action.width<first.x);
+    }
+    await screenshot(page.locator('.veteran-fields:not(.discipline-fields)').locator('..'),`veteran-${width}.png`);
+  }
+  // The state of a license is asked only for a Yes while the address is in the US, and a Yes to relocating shows its note.
+  const license=page.locator('[name=drivers_license]'),state=page.locator('[name=drivers_license_state]'),country=page.locator('[name="identity.country"]');
+  await country.selectOption('CA');
+  await license.selectOption('yes');
+  assert.equal(await state.isVisible(),false);
+  await country.selectOption('US');
+  assert.equal(await state.isVisible(),true);
+  await state.selectOption('California');
+  await country.selectOption('CA');
+  assert.deepEqual([await state.isVisible(),await state.inputValue()],[false,'']);
+  await country.selectOption('US');
+  await state.selectOption('California');
+  const note=page.locator('[data-relocation-help]');
+  assert.equal(await note.isVisible(),false);
+  await page.locator('[name=willing_to_relocate]').selectOption('yes');
+  assert.equal(await note.isVisible(),true);
+  // A Yes to disciplinary action opens its follow-up beside it; any other answer closes it and drops the choice.
+  const action=page.locator('[name=disciplinary_action]'),kind=page.locator('[name=disciplinary_kind]');
+  assert.equal(await kind.isVisible(),false);
+  await action.selectOption('yes');
+  assert.equal(await kind.isVisible(),true);
+  await kind.selectOption('workplace');
+  await action.selectOption('no');
+  assert.deepEqual([await kind.isVisible(),await kind.inputValue()],[false,'']);
   await service.selectOption('no');
   assert.equal(await protectedStatus.isVisible(),false);
+  assert.equal((await service.boundingBox()).width,(await page.locator('.veteran-fields:not(.discipline-fields)').boundingBox()).width);
   await page.locator('#profile-form [type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
   assert.equal(fixture.data.profile.preferences.veteran_service,'no');
+  const saved=fixture.data.profile.preferences;
+  assert.deepEqual([saved.drivers_license,saved.drivers_license_state,saved.willing_to_relocate],['yes','California','yes']);
   assert.equal(fixture.data.profile.preferences.veteran,'no');
   await page.reload();
   assert.equal(await protectedStatus.isVisible(),false);
@@ -192,10 +276,10 @@ fixture.data.profile.authorizations=[{country:'US',sponsorship_required:'yes',st
 browserTest('Authorization disclosures, profile changes, saving and responsive dialog',
   {fixture,route,viewport:{width:1440,height:900}},async page=>{
     await page.goto(origin+'/#profile');
-    assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),Array(6).fill('Confirmed'));
+    assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Confirmed'));
     await addChecks(page);
-    assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),Array(6).fill('Draft'));
-    await confirmationChecks(page);await statusChecks(page,fixture);await clearanceChecks(page,fixture);
+    assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Draft'));
+    await confirmationChecks(page);await statusChecks(page,fixture);await clearanceChecks(page,fixture);await nationalChecks(page);
     await clearingChecks(page);await visualChecks(page);await veteranChecks(page,fixture);
     await raceChecks(page,fixture);
   });

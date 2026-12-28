@@ -2,7 +2,7 @@
 
 ApplyDesk is a local macOS hub for job applications. Codex, Claude Code and other agents that support local MCP over stdio can use your profile, resumes, saved jobs and application rules. An agent that can also work from screenshots in your signed-in Chrome can find listings, fill forms and report back to ApplyDesk. ApplyDesk checks each submission and limits access to employer sign-ins to the job in progress.
 
-ApplyDesk leaves employer sites to your agent. The shared rules require screenshots and visible controls so hidden fields stay untouched. An agent may look up the resume upload field only when its upload tool requires a reference. Claude Code has extra browser restrictions and a hook that checks uploads against saved resumes. With other agents, review each upload yourself.
+ApplyDesk leaves employer sites to your agent. [Codex uses native Computer Use](agent/README.md#codex-computer-use) with screenshots and visible controls, including for file uploads. Review the project guard in `/hooks` before browsing. Claude Code has its own hook for matching a visible upload control to a file prepared for the active job.
 
 ## Install
 
@@ -12,38 +12,57 @@ You need an Apple Silicon Mac running macOS 14 or later, Google Chrome in Applic
 
 For the installed app, use the [bundled MCP launcher](agent/README.md#installed-app). From a source checkout, run `./agent/start.sh codex` or `./agent/start.sh claude --chrome`. Both use the same local `applydesk` server and your usual workspace. Ask your agent to read the `workflow` topic with `application_rules` to check the connection. See [Connect an agent](agent/README.md) to try an isolated workspace or configure another MCP client.
 
-Quit an older ApplyDesk build before using the same workspace. If no service is running, the first tool call starts ApplyDesk in the background without a window.
+Quit an older ApplyDesk build before using the same workspace. After an update, quit ApplyDesk and open it again before your agent applies: an older service that is still running does not match the new agent folder, and Claude Code's uploads are refused. If no service is running, the first tool call starts ApplyDesk in the background without a window.
 
 ## Apply and track
 
-1. Open ApplyDesk and confirm your information in **Profile**. Under **Personal details** there, use **Add resume** to choose a finished PDF or DOCX from your Mac, then type the kind of job it is for, your years of experience and the levels you want. Leave them blank for a general-purpose resume. ApplyDesk gives your agent that exact file from its location. If you move or edit the file, choose it again. An optional transcript goes under **Education**. So do optional SAT, ACT and GRE scores. A blank score tells employers that you did not take the test.
-2. Ask your agent in chat, for example "Apply to 3 hardware jobs in the Bay Area". Say how many applications you want, and whether it should submit them or only fill the forms for you to submit. After you submit a form yourself, mark that job **Submitted** in **Applications**. If you leave out the number, your agent asks. Your request is the approval; there are no extra dialogs.
-3. Your agent applies to one job at a time and picks the resume that fits the job, or a general-purpose one. Right before clicking Submit, it reserves that listing in ApplyDesk, so no listing is submitted twice. ApplyDesk also waits at least 8 minutes between applications on the same recruiting system, such as Greenhouse or Workday, and allows at most 2 standing applications per company. Your agent closes each job's tab once it is submitted. Remove an application or mark it **Skipped** when it no longer counts. If the form visibly refuses the click, for example over a missing field, your agent records the error and may fix it and try again. A job is marked **Submitted** only when your agent quotes the employer's confirmation. Anything less clear shows as **Check submission** and is never retried automatically.
-4. Follow progress in **Applications**. When your agent needs you (a missing answer, a verification code, an extra agreement, a CAPTCHA), it asks in chat, and the job shows **Needs input** with the question.
+1. Open ApplyDesk and confirm your information in **Profile**. Under **Personal details** there, use **Add resume** to choose a finished PDF or DOCX from your Mac, then type the kind of job it is for, your years of experience and the levels you want. Leave them blank for a general-purpose resume. ApplyDesk stores its own copy of the file, so moving or editing yours afterwards changes nothing. For a newer version, choose **Replace** beside that resume: it swaps the file and keeps the job type, years and levels. Under **Education**, choose **Add education** for a school and **Add degree** for each additional program there. Each degree has its own dates, GPA and coursework. **Add transcript** stores one PDF or DOCX per school. Save the profile to link a file to a new school. Your agent attaches your resume and the matching school's transcript to required and optional upload fields, and asks when a school match is ambiguous. Entries stay separate even when the school names match. A transcript that is uploaded but not linked to a school can be chosen with **Use a saved transcript**; save your profile to link it. SAT, ACT and GRE scores are optional. A blank score tells employers that you did not take the test.
+2. Ask your agent in chat, for example "Apply to 3 hardware jobs in the Bay Area". Say how many applications you want, and whether it should submit them or only fill the forms for you to submit. After you submit a form yourself, mark that job **Submitted** in **Applications**. If you decide not to send it, set the job to **Not started**. If you leave out the number, your agent asks. Your request approves the run. Your agent’s own tool approvals still apply.
+3. Your agent picks the resume that fits each job, or a general-purpose one. It applies to one job at a time, or, when it can start sub-agents that each work in a Chrome tab of their own (Claude Code can), it has up to five of them fill forms at once, each at a different company. Sub-agents only fill forms: the agent you are talking to checks every finished form itself and is the only one that submits. Right before clicking Submit, it reserves that listing in ApplyDesk, so no listing is submitted twice. ApplyDesk also waits at least 8 minutes between applications on the same recruiting system, such as Greenhouse or Workday, and allows at most 2 standing applications per company. When several approved jobs have equal priority, the agent can pick one with a shorter wait. It keeps your requested order and finishes the drafts in progress before starting others. Remove an application when it should no longer count towards that limit. Your agent closes each job's tab once it is submitted. If the form visibly refuses the click, for example over a missing field, your agent records the error and may fix it and try again. A job is marked **Submitted** only when your agent quotes the employer's confirmation. Anything less clear shows as **Check submission** and is never retried automatically.
+4. Follow progress in **Applications**. When your agent needs you (a missing answer, a verification code, an extra agreement, a CAPTCHA), it asks in chat, and the job shows **Needs input** with the question. You can set a job's status yourself to **Not started**, **Needs input** or **Submitted**. A job your agent rules out, for example over a requirement you do not meet, is removed from the tracker, and your agent tells you why in chat. The **Cover letter** column opens a letter your agent wrote for that job.
 
 In **Applications**, **Find jobs** (shown while the tracker is empty) and **Copy apply request** in a job's details copy a request you can paste into your agent, and **Add link** saves a listing and its company to your tracker.
 
-While your agent is applying to a job, ApplyDesk refuses to delete documents or remove jobs until your agent records that job's outcome. If you change your profile, transcript or a resume's job preferences after your agent filled a form, that job moves to **Needs input** so you can check its answers.
+While your agent is applying to a job, ApplyDesk refuses to delete documents, replace a resume or remove jobs until your agent records that job's outcome. If you update your profile or a school transcript during a job, ApplyDesk checks the profile version before letting the agent reserve the submission or mark the form filled. The agent refreshes the same draft and reviews the affected fields and files. If you change your profile, a transcript, a resume or its job preferences after your agent filled a form, that job moves to **Needs input** so you can check its answers.
 
 ### Answers and accounts
 
 - Your agent answers Yes without asking when a form asks whether you can travel, relocate or meet another working condition of the job, or perform its essential duties. For "How did you hear about us?" it names the place where it found the listing.
-- Your agent writes required short answers from your profile, resume and the listing, and quotes them in its report. For questions about a proud project, a mistake or a changed opinion, it chooses from what those sources document and never invents an event. It follows your guide under **Writing style**, and leaves the answers to you when the employer rules out AI.
+- Your agent asks when a required choice does not fit your answers and leaves unknown optional fields blank. A willingness to relocate does not pick a preferred office. A GPA must fall within the selected range, and your base salary preference does not set total compensation.
+- Your agent writes required short answers from your profile, resume and the listing, and quotes them in its report. For questions about a proud project, a mistake or a changed opinion, it chooses from what those sources document and never invents an event. It writes a cover letter only when a form requires one, from the same sources, and ApplyDesk stores it as a PDF inside its own data folder. Your guide under **Writing style** covers short answers and cover letters. When the employer rules out AI, your agent leaves the writing to you.
 - Under **Work authorization**, a US citizen or national can also select security clearances. Your agent asks if you leave them blank.
 - Under **Skills and preferences**, use **Add company** to list your relatives' company affiliations and **Add referral** to list companies where an employee referred you. A company that isn't listed gets the answer No. Your agent uses **Professional experience** for "worked here before?" questions.
-- For "have you applied here before?", your agent uses the applications in your tracker. An application you sent yourself counts only if it is there and marked **Submitted**; use **Add link** to add it with its company. If you marked one by mistake, set it to **Not started**; **Skipped** and **Needs input** still count as sent. When the tracker is unclear, your agent asks.
+- For "have you applied here before?", your agent uses the applications in your tracker. An application you sent yourself counts only if it is there and marked **Submitted**; use **Add link** to add it with its company. If you marked one by mistake, set it to **Not started**; **Needs input** still counts as sent. Removing an application does not undo it: one that was sent still counts as an earlier application. If your agent filled a form and you decided not to send it, set that job to **Not started**, even if you then remove it. Otherwise your agent asks whether you sent it. When the tracker is unclear, your agent asks.
 - The optional **Disciplinary action** answer is released only for a form question that asks exactly that.
-- For expected base pay, your agent uses the top of the posted base range for the role and location. When base pay is unlisted, it uses your **Minimum desired salary** in US dollars under **Optional disclosures**. It asks you if that is blank or the form uses another currency.
+- For expected base pay, your agent uses the top of the posted base range for the role and location. When base pay is unlisted, it uses your **Minimum desired salary**, in the currency you choose beside it, under **Optional disclosures**. It asks you if that is blank or the form uses another currency.
 - Your agent accepts an employer's required terms on the form. It asks you before accepting anything optional, such as marketing or a talent community.
 - **Accounts** lists your employer sign-ins. It shows each password; copy one there, or correct one you changed on the employer's site.
-- ApplyDesk keeps one account per employer, with a unique generated password saved in the app. Your agent receives it only for the job in progress and only on that employer's sign-in site. For a password reset, your agent asks you for the reset email or code.
-- **Connect** beside your email in **Profile** lets your agent read sign-in codes. See [Email sign-in codes](#email-sign-in-codes).
+- Your agent reuses your existing session or saved employer login. When no account is known it applies as a guest if possible, creating an account only when required. ApplyDesk keeps one login per employer, limits access to the current job and sign-in site, and tracks an interrupted signup so it cannot register twice.
+- Your agent must ask before requesting password recovery. Complete any reset verification on the employer's site. ApplyDesk keeps the previous password until the agent reports that the site accepted its replacement. If the result is unclear, check the account yourself and save the working password in **Accounts**.
+- **Connect** beside your email in **Profile** opens a Google sign-in, so ApplyDesk can read emailed sign-in codes for your agent. See [Email sign-in codes](#email-sign-in-codes).
 
 ### Email sign-in codes
 
-ApplyDesk can connect to Gmail, iCloud, Fastmail, Yahoo, Zoho or another IMAP mailbox with an app password that you create with your provider. Outlook and Hotmail no longer accept app passwords. ApplyDesk opens the inbox read-only and looks only when your agent is on the sign-in page of an employer account saved in ApplyDesk. It reads mail from that site received in the last 10 minutes and gives your agent only the code, and only when the email clearly says that it is for signing in to that employer. Codes for new accounts, for password changes, or for proving that a person is applying stay with you, and so does any code that ApplyDesk can't place. Your agent then asks you for it.
+**Connect** beside your email in **Profile** opens Google's sign-in window. This is the only way to connect a mailbox, so it has to be a Gmail one. The access is read-only (`gmail.readonly`): ApplyDesk can't send, change or delete mail. It looks only while your agent is working on a job and a page of that employer's site asks for an emailed code. It reads mail from that site received in the last 10 minutes and gives your agent only the code. This covers sign-in codes, new-account and identity checks, a code asked for after Submit, and a password reset you approved. A code that ApplyDesk can't tie to that employer, or an email with more than one code, stays with you, and so do codes sent to your phone and CAPTCHAs.
 
-The app password is encrypted with your employer passwords. It may allow more than reading, so revoke it with your provider when you no longer need it.
+Your agent itself never opens your mailbox and never writes or sends email. An application that can only be completed by sending an email is ruled out and removed from the tracker.
+
+Google opens its sign-in window only for an app with an OAuth client. Until ApplyDesk has one, **Connect** asks for it. Create yours once, in your own Google account:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
+2. Enable the Gmail API for that project.
+3. Configure the OAuth consent screen. Add your own Google address as a test user, or publish the app.
+4. Create an OAuth client of type **Desktop app** and download its JSON file right then, from the dialog that confirms the new client. Google shows the client's secret only at that moment; a file downloaded later comes without it and ApplyDesk can't use it.
+5. In ApplyDesk, click **Connect** beside your email in **Profile** and choose that file.
+6. Sign in with Google in the window that opens, and allow ApplyDesk to read your mail.
+
+The button then reads **Connected**. Google may warn that it hasn't verified the app; that is expected for a client you created yourself. If you leave the consent screen in Testing, Google ends the sign-in after seven days. ApplyDesk notices at the next lookup: your agent asks you for the code, and the button reads **Reconnect** until you sign in again.
+
+If a sign-in doesn't finish, click **Connect** again. You can then sign in once more or choose another client file, for example after you deleted or recreated the client in Google Cloud. **Disconnect** is offered there too when a mailbox is still saved.
+
+The sign-in happens in ApplyDesk's own window, which has its own browser profile. Like any browser, that profile stays signed in to your Google account afterwards, also after **Disconnect**, and a job description you open from ApplyDesk uses the same profile. To sign it out, quit ApplyDesk and delete the `interface` folder in the data folder; ApplyDesk creates it again.
+
+The token that keeps ApplyDesk signed in and the client's secret are encrypted with your employer passwords. To disconnect, click **Connected**, then **Disconnect**. ApplyDesk deletes the token and asks Google to withdraw the access. You can also remove the access in your Google account. A mailbox that an earlier version connected with an app password is no longer read. ApplyDesk forgets it and the app password when this version first opens: connect the mailbox again here, and revoke that app password with your provider.
 
 ## Running in the background
 
@@ -55,22 +74,24 @@ While a run is open, ApplyDesk keeps your Mac from idle-sleeping; the display ca
 
 ## Data
 
-ApplyDesk keeps each selected resume in place. It stores previews, file references and the application tracker under `~/Library/Application Support/ApplyDesk`. Removing a linked resume from ApplyDesk leaves your own file in place.
+ApplyDesk stores your profile, the application tracker and its own copy of each resume and transcript, with previews, under `~/Library/Application Support/ApplyDesk`. Cover letters your agent wrote are there too. Deleting a resume or transcript in ApplyDesk deletes that copy; your own file stays as it is. When you replace a resume, the earlier copy is deleted unless an application still refers to it.
 
-New employer passwords are kept in `passwords.json` in that folder, encrypted with `passwords.key` beside it. Both files are readable only by your Mac user, but another program running as you could read them. Keep the two files together: without the key, the passwords can't be recovered. Accounts saved by earlier versions stay in macOS Keychain until their password changes. Your agent sends what each task needs to its AI provider under your account there. That includes your profile, document text, the sign-in details and codes it asks ApplyDesk for, and screenshots of the job pages it works on. Check that provider's privacy terms.
+Claude Code may not read that folder, and Chrome uploads only files your agent may read. So when your agent begins a job, ApplyDesk lays out read-only copies of the files that job may attach under `~/Library/Caches/ApplyDesk/uploads`, and removes them when the job ends.
+
+Employer passwords are kept in `passwords.json` in the data folder, encrypted with `passwords.key` beside it. Both files are readable only by your Mac user, but another program running as you could read them. Keep the two files together: without the key, the passwords can't be recovered. Your agent sends what each task needs to its AI provider under your account there. That includes your profile, document text, the sign-in details and codes it asks ApplyDesk for, and screenshots of the job pages it works on. Check that provider's privacy terms.
 
 Conversations, profile imports, provider credentials, job searches and LinkedIn or Handshake imports saved by earlier versions stay where they are. This version does not read, show or delete them. Jobs saved from those imports stay in your tracker.
 
 ## Run from source
 
-Install Python 3.11 or newer, Google Chrome, and Apple's Command Line Tools. Document previews use LibreOffice and Poppler. Make `soffice` and `pdftoppm` available on your PATH or set `APPLYDESK_SOFFICE` and `APPLYDESK_PDFTOPPM` to their executable paths.
+Install Python 3.11 or newer, Google Chrome, and Apple's Command Line Tools. Document previews and cover letters use LibreOffice and Poppler. Make `soffice` and `pdftoppm` available on your PATH or set `APPLYDESK_SOFFICE` and `APPLYDESK_PDFTOPPM` to their executable paths.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
 mkdir -p build
-xcrun clang -fobjc-arc -mmacosx-version-min=14.0 -framework Cocoa -framework ApplicationServices -framework UniformTypeIdentifiers native/launcher.m -o build/ApplyDesk
+xcrun clang -fobjc-arc -mmacosx-version-min=14.0 -framework Cocoa -framework ApplicationServices native/launcher.m -o build/ApplyDesk
 export APPLYDESK_LAUNCHER="$PWD/build/ApplyDesk"
 python run.py
 ```
@@ -79,7 +100,7 @@ The background start runs `Start ApplyDesk.command`, which uses `.venv` in the r
 
 ## Tests
 
-Python tests cover the service, including the tool server, runs and the submission ledger. Node.js and Playwright are development dependencies for interface tests. The suites use synthetic applicant data.
+Python tests cover the service, including the tool server, runs and the submission ledger. The interface tests need only Node.js and the Google Chrome in Applications: `tests/chrome.cjs` drives a headless Chrome with its own temporary profile, so there is nothing to install. Run them with `npm test`. The suites use synthetic applicant data.
 
 ```sh
 python -m pip install -e '.[test]'

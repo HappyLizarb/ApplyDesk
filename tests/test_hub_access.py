@@ -1,7 +1,5 @@
 """Saving listings, serving rules, and secrets released only for the job in progress."""
 
-from unittest.mock import patch
-
 from applydesk.employer_accounts import EmployerAccounts
 from applydesk.tool_catalog import RULE_TOPICS
 from hub_fixture import DESCRIPTION, HubFixture
@@ -19,6 +17,11 @@ class SaveJobTests(HubFixture):
         self.assertEqual(self.save(0, url="https://careers.example.test/jobs/0?utm_source=x")["status"], "existing")
         self.w.remove_jobs({"ids": [self.jobs[0]]})
         self.assertEqual(self.save(0)["status"], "excluded")
+        # A row the user added again for this listing is in the tracker, so it gets the listing and the removed one is passed over.
+        again = self.w.store.add_job("https://careers.example.test/jobs/0/?utm_source=newsletter")
+        self.assertEqual(self.save(0), {"status": "existing", "job_id": again["id"], "company": "Example Co", "title": "Hardware Engineer 0"})
+        self.assertTrue(self.w.store.get("job", again["id"])["public_source"]["complete"])
+        self.assertTrue(self.w.store.get("job", self.jobs[0])["removed_at"])
 
     def test_platform_listings_teasers_and_unknown_employers_are_refused(self):
         for changes in ({"url": "https://www.linkedin.com/jobs/view/1"}, {"url": "ftp://example.test/job"},
@@ -56,6 +59,7 @@ class EmployerAccountTests(HubFixture):
         with self.assertRaisesRegex(ValueError, "already exists"):
             self.account(run, self.jobs[0], "create_account")
         self.finish(run, self.jobs[0])
+        self.assertTrue(self.w.store.get("job", self.jobs[0])["removed_at"])  # A skipped role leaves the tracker; its account stays.
         self.begin(run, self.jobs[1])
         self.assertEqual(self.account(run, self.jobs[1], "sign_in")["password"], created["password"])
 
@@ -67,7 +71,8 @@ class EmployerAccountTests(HubFixture):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.account(run, self.jobs[0], "sign_in", url)
 
-    def test_reset_replaces_the_password_and_limits_are_honored(self):
+    def test_reset_replaces_only_on_confirmation_and_limits_are_honored(self):
+        """The user retains the old login while a staged replacement awaits a clear result."""
         run = self.start()
         self.begin(run, self.jobs[0])
         with self.assertRaisesRegex(ValueError, "No account is saved"):
@@ -78,6 +83,11 @@ class EmployerAccountTests(HubFixture):
         self.assertEqual(len(created["password"]), 16)
         reset = self.account(run, self.jobs[0], "reset_password")
         self.assertNotEqual(reset["password"], created["password"])
+        self.assertNotIn("password", self.account(run, self.jobs[0], "sign_in"))
+        accounts = EmployerAccounts(self.w)
+        self.assertEqual(accounts.reveal({"id": accounts.listing()[0]["id"]})["password"], created["password"])
+        self.call("record_account_outcome", {"run_id": run["id"], "job_id": self.jobs[0], "sign_in_url": SIGN_IN,
+                                             "action": "reset_password", "outcome": "confirmed"})
         self.assertEqual(self.account(run, self.jobs[0], "sign_in")["password"], reset["password"])
 
     def test_no_credentials_without_a_job_in_progress(self):
@@ -113,11 +123,11 @@ class DisciplinaryAnswerTests(HubFixture):
 
 
 class OverviewTests(HubFixture):
-    def test_overview_shows_the_open_run_and_its_job_in_progress(self):
+    def test_overview_shows_the_open_run_and_its_jobs_in_progress(self):
         run = self.start()
         self.begin(run, self.jobs[0])
         overview = self.call("workspace_overview")
-        self.assertEqual((overview["open_run"]["id"], overview["open_run"]["current_job"]), (run["id"], self.jobs[0]))
+        self.assertEqual((overview["open_run"]["id"], overview["open_run"]["in_progress"]), (run["id"], [self.jobs[0]]))
         self.call("end_application_run", {"run_id": run["id"]})
         self.assertIsNone(self.call("workspace_overview")["open_run"])
 
@@ -127,16 +137,14 @@ class TypedCompanyTests(HubFixture):
 
     def test_an_account_saved_under_a_typed_company_can_be_saved_again_under_the_listings_name(self):
         url = "https://careers.example.test/jobs/0"
-        with patch("applydesk.workspace.public_job_url", side_effect=lambda value: value):
-            job = self.w.add_job({"url": url, "company": "Example", "title": ""})
+        job = self.w.add_job({"url": url, "company": "Example", "title": ""})
         details = {"id": job["id"], "account": "alex@example.test", "account_origin": "https://careers.example.test", "password": "synthetic"}
         EmployerAccounts(self.w).save(details)
         self.assertEqual(self.save(0)["job_id"], job["id"])  # The listing says Example Co.
         run = self.start()
         self.assertFalse(self.begin(run, job["id"])["account"]["has_password"])
         ask = {"run_id": run["id"], "job_id": job["id"], "sign_in_url": "https://careers.example.test/login", "action": "sign_in", "max_length": None}
-        with self.assertRaisesRegex(ValueError, "Save this employer's existing account"):
-            self.call("employer_account", ask)
+        self.assertEqual(self.call("employer_account", ask)["status"], "missing")
         EmployerAccounts(self.w).save(details)
         self.assertEqual(self.call("employer_account", ask)["password"], "synthetic")
         self.assertEqual(self.save(0)["status"], "existing")  # Reading the same listing again changes nothing.

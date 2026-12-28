@@ -1,6 +1,5 @@
-import {h} from './ui.js';
+import {h,optionTags} from './ui.js';
 
-export const entryFields={education:['institution','degree','field','gpa','gpa_scale','start','end','coursework'],experiences:['title','company','job_type','start','end','location','details']};
 const longMonths=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const monthOptions=longMonths.map((month,index)=>[String(index+1).padStart(2,'0'),month.slice(0,3)]);
 const fieldLabels={institution:'School name',degree:'Degree',field:'Major / field of study',gpa:'GPA (optional)',gpa_scale:'GPA scale (optional)',coursework:'Relevant coursework',title:'Job title',company:'Employer',job_type:'Job type',start:'Start date',end:'End date',location:'Location',details:'Description'};
@@ -36,7 +35,7 @@ function educationDate(name,label,value) {
   const match=/^(\d{4})(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?)?$/.exec(value);
   const year=match?match[1]:value,month=match?.[2]||'',day=match?.[3]||'';
   return `<fieldset class="education-date"><legend class="sr-only">${h(label)}</legend><div class="date-fields">
-    <select name="${name}.month" aria-label="${h(label)} month"><option value="">Month</option>${monthOptions.map(([code,label])=>`<option value="${code}" ${code===month?'selected':''}>${label}</option>`).join('')}</select>
+    <select name="${name}.month" aria-label="${h(label)} month"><option value="">Month</option>${optionTags(monthOptions,month)}</select>
     <input name="${name}.day" aria-label="${h(label)} day (optional)" type="text" inputmode="numeric" value="${h(day)}" placeholder="Day" size="3" maxlength="2">
     <input name="${name}.year" aria-label="${h(label)} year" type="text" value="${h(year)}" placeholder="${name.endsWith('.end')?'Year or Present':'Year'}" size="${Math.max(4,year.length)}" maxlength="500">
     </div></fieldset>`;
@@ -68,17 +67,53 @@ function entryInput(section,index,key,value='') {
   return `<div class="entry-${kind}"><label class="sr-only" for="${id}">${label}</label>${control}</div>`;
 }
 
-// Education and employment share readable title, metadata, date and description rows.
-export function timelineRow(section,row,index) {
+// Degrees keep their own dates and coursework while sharing the school above them.
+function degreeMarkup({row,index},multiple) {
+  const input=key=>entryInput('education',index,key,row[key]||'');
+  const remove=multiple?`<button type="button" class="entry-remove quiet danger" data-remove="education" data-index="${index}" aria-label="Remove degree ${index+1}">Remove degree</button>`:'';
+  return `<div class="degree-row" data-row="education" data-index="${index}" role="group" aria-label="Degree or major ${index+1}">
+    <div class="entry-body">
+      <div class="entry-line entry-education-meta">${input('degree')}<span aria-hidden="true">·</span>${input('field')}<span aria-hidden="true">·</span>
+        <div class="entry-gpa-pair">${input('gpa')}<span aria-hidden="true">/</span>${input('gpa_scale')}</div>
+      </div>
+      <div class="entry-line entry-dates">${input('start')}<span aria-hidden="true">–</span>${input('end')}</div>
+      ${input('coursework')}
+    </div>${remove}</div>`;
+}
+
+// Preserve the original flat indices so grouping nonadjacent degrees never renumbers saved facts.
+export function educationMarkup(rows) {
+  const schools=new Map();
+  rows.forEach((row,index)=>{
+    const id=row.school_id||`school-${index}`;
+    if(!schools.has(id))schools.set(id,[]);
+    schools.get(id).push({row,index});
+  });
+  return [...schools.values()].map(group=>timelineRow('education',group[0].row,group[0].index,group)).join('');
+}
+
+// One transcript belongs to the school, even when it has multiple degree entries.
+function schoolMarkup(row,index,group) {
+  const id=h(row.school_id||`school-${index}`);
+  return `<div class="profile-entry school" data-school="${id}" data-transcript="${h(row.transcript_id)}">
+    <div class="school-heading">${entryInput('education',index,'institution',row.institution)}
+      <button type="button" class="entry-remove quiet danger" data-remove-school="${id}">Remove school</button>
+    </div>
+    <div class="school-degrees">${group.map(item=>degreeMarkup(item,group.length>1)).join('')}
+      <button type="button" class="quiet profile-add" data-add-degree="${id}">Add degree</button>
+    </div>
+    <div class="profile-detail-list school-transcript" data-files="transcript"></div>
+  </div>`;
+}
+
+// Employment keeps a single title and a calculated duration for each position; its dates and place share one line.
+export function timelineRow(section,row,index,group=[{row,index}]) {
+  if(section==='education')return schoolMarkup(row,index,group);
   const input=key=>entryInput(section,index,key,row[key]||'');
-  const duration=section==='experiences'?experienceDuration(row.start||'',row.end||''):'';
-  const dates=`<div class="entry-line entry-dates">${input('start')}<span aria-hidden="true">–</span>${input('end')}${section==='experiences'?`<output class="entry-duration" aria-label="Duration">${duration?'· '+h(duration):''}</output>`:''}</div>`;
-  const metadata=section==='education'?['degree','field','gpa']:['company','job_type'];
-  const metadataInput=key=>key==='gpa'?`<div class="entry-gpa-pair">${input('gpa')}<span aria-hidden="true">/</span>${input('gpa_scale')}</div>`:input(key);
-  const subtitle=`<div class="entry-line ${section==='education'?'entry-education-meta':'entry-employer'}">${metadata.map(metadataInput).join('<span aria-hidden="true">·</span>')}</div>`;
-  const location=section==='experiences'?input('location'):'';
-  const title=section==='education'?'institution':'title';
-  return `<div class="profile-entry" data-row="${section}"><div class="entry-body">${input(title)}${subtitle}${dates}${location}${input(section==='education'?'coursework':'details')}</div><button type="button" class="entry-remove quiet danger" data-remove="${section}" data-index="${index}" aria-label="Remove ${section==='experiences'?'experience':'education'} entry ${index+1}">Remove</button></div>`;
+  const duration=experienceDuration(row.start||'',row.end||'');
+  const dates=`<div class="entry-line entry-dates">${input('start')}<span aria-hidden="true">–</span>${input('end')}<output class="entry-duration" aria-label="Duration">${duration?'· '+h(duration):''}</output><span aria-hidden="true">·</span>${input('location')}</div>`;
+  const subtitle=`<div class="entry-line entry-employer">${input('company')}<span aria-hidden="true">·</span>${input('job_type')}</div>`;
+  return `<div class="profile-entry" data-row="${section}"><div class="entry-body">${input('title')}${subtitle}${dates}${input('details')}</div><button type="button" class="entry-remove quiet danger" data-remove="${section}" data-index="${index}" aria-label="Remove experience entry ${index+1}">Remove</button></div>`;
 }
 
 // Recalculate visible durations without replacing the field or moving its caret.

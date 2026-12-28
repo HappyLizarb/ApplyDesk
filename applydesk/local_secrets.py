@@ -17,9 +17,8 @@ class LocalSecrets:
     running as the same user.
     """
 
-    def __init__(self, root, keychain):
+    def __init__(self, root):
         self.path, self.key_path = Path(root) / "passwords.json", Path(root) / "passwords.key"
-        self.keychain = keychain  # Passwords saved by earlier versions stay there and are only read.
         self.lock = threading.RLock()
 
     def _load(self):
@@ -48,18 +47,18 @@ class LocalSecrets:
         return Fernet(key)
 
     def get(self, account):
-        """A password saved here, or one an earlier version left in Keychain."""
+        """A password saved here, or None."""
         with self.lock:
             entries = self._load()
             if account not in entries:
-                return self.keychain.get(account)
+                return None
             try:
                 return self._cipher(entries).decrypt(entries[account].encode()).decode()
             except (AttributeError, InvalidToken):
                 raise RuntimeError(UNREADABLE) from None
 
     def set(self, account, secret):
-        """Save a new or changed password here; an older Keychain copy is no longer used."""
+        """Save a new or changed password."""
         if not secret:
             raise ValueError("Enter a password to save.")
         with self.lock:

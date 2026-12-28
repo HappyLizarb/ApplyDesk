@@ -4,8 +4,9 @@ Screen each job against the profile and the user's request before saving it, and
 applying if the listing may have changed; `read_job` returns a saved one. Do not save a listing with a
 clear conflict. For a saved job, outcomes are recorded after `begin_job`: `skipped` with the reason (quote
 the conflicting requirement) for a clear conflict, and `needs_input` with the exact question when
-required information is missing. If `begin_job` refuses a job because of the company limit, leave it and
-choose another.
+required information is missing. ApplyDesk removes a skipped job from the tracker and never offers it
+again, so skip only for a clear conflict. If `begin_job` refuses a job because of the company limit,
+leave it and choose another.
 
 ## Qualifications
 
@@ -24,8 +25,11 @@ explicit answers.
 - Degrees: for a graduate or new-grad role, assess the degree against the intended start date
   and the stated graduation window. A future graduation is not an awarded degree, but it is not
   a conflict when the role accepts that cohort.
-- A required cover letter, or a required document other than the resume, needs the user. For a
-  transcript, first check whether one is saved: `transcript_id` in the profile is its document ID.
+- A required file without a verified Profile match needs the user, except a cover letter, which
+  you write (topic `facts`). For a transcript, check the relevant school's `transcript_id` in
+  `read_profile` education rows. Degrees sharing a `school_id` use one transcript. Never group
+  entries by name alone. Match the ID to the filename in `workspace_overview`. Ask the user if the
+  school or file is unclear.
 - Never invent answers, facts, years, credentials or clearance.
 
 ## Work eligibility
@@ -55,5 +59,14 @@ authorization, immigration status and restrictions.
   Anywhere, location is no reason to skip.
 - Only concrete conflicting requirements are reasons to skip. An unopened form or an unstated
   start day is not.
+- A job that can only be applied to by sending an email is the one other reason: you never send
+  email (topic `workflow`, Email). Do not save such a listing, and for a saved one record `skipped`
+  and quote the instruction.
+- References are the other process reason. The user does not give references with an application.
+  Do not save a listing that says references, referees' contact details or reference letters must
+  come with the application. For a saved job, when the listing says so or the form requires them
+  before it can be sent, record `skipped` and quote the requirement. A statement that references
+  are checked later, a Yes/No "may we contact this employer?" and an optional references section
+  are not reasons: leave an optional section empty.
 - Process restrictions count only when unresolved: limits on applying to affiliated employers,
   prior-application rules, and a required start before the user's confirmed availability.

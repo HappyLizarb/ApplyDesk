@@ -8,8 +8,7 @@ from hub_fixture import HubFixture
 from applydesk.hub_runs import JOB_IN_PROGRESS
 from applydesk.document_deletion import DocumentDeletion
 from applydesk.documents import DocumentService
-from test_documents import saved_letter
-from workspace_fixture import selected_fixture
+from workspace_fixture import stored_document
 
 
 class DocumentDeletionTests(HubFixture):
@@ -18,20 +17,14 @@ class DocumentDeletionTests(HubFixture):
         super().setUp()
         self.deletion = DocumentDeletion(self.w)
 
-    def test_unused_resume_removes_bytes_previews_text_registry_and_its_reviews(self):
+    def test_unused_resume_removes_bytes_previews_text_and_registry(self):
         """Deleting an unused upload is a physical deletion, not a hidden library row."""
-        self.w.store.put("document_review", "resume", {"document_id": "resume", "text": "old review"})
-        self.w.store.put("review", "cache", {"document_id": "resume", "text": "old review"})
-        self.w.store.put("review", "other", {"document_id": "other", "text": "keep"})
         self.w.tasks["import"] = {"id": "import", "status": "done", "result": self.resume}
         profile = self.w.profile()
         self.deletion.delete({"document_id": "resume"})
         self.assertFalse((self.w.docs.root / "resume").exists())
         self.assertNotIn("resume", json.loads(self.w.docs.manifest_path.read_text()))
         self.assertEqual(self.w.resumes.list(), [])
-        self.assertIsNone(self.w.store.get("document_review", "resume"))
-        self.assertIsNone(self.w.store.get("review", "cache"))
-        self.assertEqual(self.w.store.get("review", "other")["text"], "keep")
         self.assertEqual(self.w.profile(), profile)
         self.assertNotIn("import", self.w.tasks)
         with self.assertRaisesRegex(ValueError, "not found"):
@@ -44,6 +37,7 @@ class DocumentDeletionTests(HubFixture):
             job = self.w.store.add_job("https://example.test/" + status)
             self.w.store.job(job["id"], status=status, resume_id="resume")
             jobs[status] = job["id"]
+        self.w.store.remove_jobs([jobs["skipped"]])  # As the agent's skip leaves it.
         self.deletion.delete({"document_id": "resume"})
         self.assertFalse((self.w.docs.root / "resume").exists())
         self.assertEqual(self.w.resumes.list(), [])
@@ -53,6 +47,20 @@ class DocumentDeletionTests(HubFixture):
                 self.assertEqual((row["status"], row["resume_id"]), ("needs_review" if status == "manual_review" else status, None))
         self.assertIn("Check the filled form", self.w.store.get("job", jobs["manual_review"])["exceptions"][0])
 
+    def test_deleting_a_cover_letter_resets_its_job_and_flags_a_form_filled_with_it(self):
+        """The row goes back to having no letter, and a form the letter was left on needs a check; other rows keep theirs."""
+        self.document("letter", "document")
+        filled, sent = (self.w.store.add_job("https://example.test/" + name)["id"] for name in ("filled", "sent"))
+        self.w.store.job(filled, status="manual_review", cover_id="letter", cover_state="used")
+        self.w.store.job(sent, status="submitted", cover_id="another-letter", cover_state="used", resume_id="resume")
+        self.deletion.delete({"document_id": "letter"})
+        row = self.w.store.get("job", filled)
+        self.assertEqual((row["cover_id"], row["cover_state"], row["status"]), (None, "not_checked", "needs_review"))
+        self.assertIn("Check the filled form", row["exceptions"][0])
+        self.deletion.delete({"document_id": "resume"})
+        row = self.w.store.get("job", sent)
+        self.assertEqual((row["resume_id"], row["cover_id"], row["cover_state"], row["status"]), (None, "another-letter", "used", "submitted"))
+
     def test_deletion_removes_bytes_referenced_by_a_receipt(self):
         """A prior receipt cannot suppress the user’s explicit file deletion."""
         record = self.document("ledger", "resume")
@@ -60,14 +68,6 @@ class DocumentDeletionTests(HubFixture):
         self.w.store.job(self.job["id"], attachments=[{"document_id": record["id"]}])
         self.deletion.delete({"document_id": record["id"]})
         self.assertFalse((self.w.docs.root / record["id"]).exists())
-
-    def test_template_deletion_keeps_independently_saved_letters_readable(self):
-        """A template saved by an older version is physically removed without deleting a different letter version."""
-        template, letter = saved_letter(self.w.docs, self.job["id"])
-        self.deletion.delete({"document_id": template["id"]})
-        self.assertTrue(self.w.docs.verify("resume"))
-        self.assertFalse((self.w.docs.root / template["id"]).exists())
-        self.assertTrue(self.w.docs.verify(letter["id"]))
 
     def test_deletion_waits_for_a_job_in_progress_but_not_an_unrelated_import(self):
         """A job in progress refuses deletion; an unrelated upload does not block removal."""
@@ -82,15 +82,11 @@ class DocumentDeletionTests(HubFixture):
         self.assertFalse((self.w.docs.root / "resume").exists())
 
     def test_all_document_types_can_be_deleted_but_paths_are_rejected(self):
-        """Profile PDFs, transcripts and saved versions have the same deletion boundary."""
-        for kind in ("profile", "transcript", "document", "resume_template"):
+        """Transcripts and saved letters have the same deletion boundary."""
+        for kind in ("transcript", "document"):
             record = self.document(kind, kind)
-            if kind == "transcript":
-                profile = self.w.profile()
-                self.w.store.put("profile", "main", {**profile, "transcript_id": kind})
             self.deletion.delete({"document_id": record["id"]})
             self.assertFalse((self.w.docs.root / record["id"]).exists())
-        self.assertIsNone(self.w.profile()["transcript_id"])
         for identity in ("../resume", "missing", "", 7):
             with self.subTest(identity=identity), self.assertRaises(ValueError):
                 self.deletion.delete({"document_id": identity})
@@ -113,7 +109,7 @@ class DocumentDeletionTests(HubFixture):
             result = self.deletion.delete({"document_id": "resume"})
         staged = self.w.docs.root / ".deleting-resume"
         self.assertTrue(result["cleanup_pending"])
-        self.assertTrue((staged / ".location").is_file())
+        self.assertTrue((staged / "original.pdf").is_file())
         self.assertEqual(self.w.state()["resumes"], [])
         self.assertNotIn("resume", self.w.docs.manifest)
         DocumentService(self.w.docs.root)
@@ -161,9 +157,7 @@ class DeleteEndpointTests(AgentServerFixture):
     def setUp(self):
         """One synthetic resume in a workspace served over loopback."""
         super().setUp()
-        source = self.root / "resume.pdf"
-        source.write_bytes(b"synthetic PDF source")
-        self.resume = selected_fixture(self.workspace.docs, "resume", source)
+        self.resume = stored_document(self.workspace.docs, "resume", "resume")
         self.workspace.resumes.add("resume")
 
     def test_delete_endpoint_requires_ui_credentials_and_old_assets_stop_resolving(self):

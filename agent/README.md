@@ -72,9 +72,26 @@ and forwards the request over authenticated loopback. If the service is closed, 
 it in the background without a window.
 
 Use [AGENTS.md](AGENTS.md) for clients that need explicit instructions. Disable shell, file editing,
-web fetch and browser tools that expose page structure or logs. Only Claude Code has a project hook
-that checks resume uploads. For other agents, review each upload and start with one fill-only
-application. Programs running as your Mac user may be able to read your saved passwords.
+web fetch and browser tools that expose page structure or logs. Claude Code checks upload paths
+and file contents in its project hook. For other agents, review each upload and start with one fill-only
+application. Their browser tool must be able to read `~/Library/Caches/ApplyDesk/uploads`, where
+ApplyDesk lays out the files for the job in progress. Programs running as your Mac user may be able
+to read your saved passwords.
+
+## Codex Computer Use
+
+Start Codex in the `agent/` folder with `./agent/start.sh codex` from the repository root.
+Open [`/hooks`](https://developers.openai.com/codex/hooks/) and review and trust this project's
+[`vision_guard.py`](.codex/vision_guard.py) command before applying. Codex skips untrusted hooks.
+The guard applies only in this project. Registering the ApplyDesk MCP server elsewhere does
+not load it.
+
+Start with a blank tab active in signed-in Chrome. Computer Use can return accessibility text
+when it first connects. Connect there before opening a job, and use screenshots from then on.
+The guard permits ApplyDesk calls, native Chrome actions with a screenshot and client cleanup.
+It blocks other MCP calls, including page inspection and element-based controls. If visual
+control fails, the agent stops. For uploads, it uses the native file picker and the exact
+path ApplyDesk supplied. If the picker isn't visible, attach the file yourself.
 
 ## Claude Code and Chrome
 
@@ -89,34 +106,63 @@ a page's code or structure. Employers can hide honeypot fields that people never
 works only from what a screenshot shows. The blocked Chrome tool names come from Claude in
 Chrome and may change. Add any new tools that expose page structure to the `deny` list.
 
-Attaching a resume needs one lookup, because the upload tool only accepts an element reference.
-`find` is therefore allowed, but a hook in `.claude/hooks` permits only the fixed query
-`resume file upload input` and refuses any other. The same hook lets Claude upload only a resume chosen in ApplyDesk's Profile,
-so a misleading job page cannot make it send another file. The lookup can still show Claude other matching fields, including hidden ones,
+Attaching a file needs one lookup, because the upload tool only accepts an element reference.
+`find` is therefore allowed, but a hook in `.claude/hooks` permits only the fixed queries
+`resume file upload input`, `transcript file upload input` and `cover letter file upload input`.
+The same hook lets Claude upload only a file that ApplyDesk laid out for the job in progress, one
+file per call and only while its contents are unchanged, so a misleading job page cannot make it
+send another file. Inside a batch of browser calls the hook refuses the lookup, the upload and every
+tool that the settings turn off. The lookup can still show Claude other matching fields, including hidden ones,
 and the rules tell it to ignore them. To turn the lookup off, add `mcp__claude-in-chrome__find` to the
-`deny` list and attach the resume yourself.
+`deny` list and attach the files yourself.
 
-Chrome also uploads only files the session may read. If your resume is outside this folder, start
-Claude Code with a rule for that one file. Use a double slash before the absolute path.
+Chrome also uploads only files the session may read, and the settings keep ApplyDesk's data folder
+unreadable. So when a job begins, ApplyDesk lays out copies of the files that job may attach (your
+resume, linked transcripts and a cover letter your agent wrote), in a folder of that job's own, under
+`~/Library/Caches/ApplyDesk/uploads`, the one place outside this folder that the project settings
+let Claude read. It removes them when the job ends. A workspace outside
+`~/Library/Application Support` keeps these copies in its own `uploads` folder instead, which the
+settings do not cover. Start Claude Code with a rule for that folder, with a double slash before the
+absolute path.
 
 ```sh
-./agent/start.sh claude --chrome --settings '{"permissions":{"allow":["Read(//Users/you/Documents/Resume.pdf)"]}}'
+./agent/start.sh claude --chrome --settings '{"permissions":{"allow":["Read(//path/to/workspace/uploads/**)"]}}'
 ```
+
+Claude in Chrome sends at most 10 MB in one upload, so keep each resume and transcript below that;
+ApplyDesk itself accepts files of up to 20 MB.
+
+After updating ApplyDesk, quit it and open it again, and start your agent from the `agent` folder of
+that same copy. ApplyDesk and this hook must match: with an older one on either side, every upload
+is refused.
 
 ## Applying
 
 1. Ask in chat, for example "Apply to 3 hardware jobs in the Bay Area". Say how many
    applications you want and whether your agent should submit or only fill the forms. If you leave
    out the number, it asks. Your request is the approval.
-2. Your agent applies to one job at a time in this conversation, and closes each job's tab once the
-   application is submitted or skipped. It may ask before acting on a new site or reading the
-   resume file.
-3. When your agent needs you (a missing answer, an extra agreement, a CAPTCHA), it asks in chat. Sign-ins use your Chrome profile.
+2. Your agent applies in this conversation, one job at a time. Where its sub-agents can each work
+   in a Chrome tab of their own, as in Claude Code, up to five of them may fill forms at once, each
+   at a different company; your agent then checks every finished form itself and is the only one
+   that submits. It closes each job's tab once the application is submitted or skipped. A job it skips, for example over a requirement you do not
+   meet, is removed from your tracker, and it tells you why. It may ask before acting on a new site.
+3. When your agent needs you (a missing answer, an extra agreement, a CAPTCHA), it asks in chat.
+   It uses a matching Chrome session or saved employer login. If you have no account, it prefers a
+   guest application and registers only when required. It asks before requesting a password reset.
+   If the browser blocks credential entry, complete that step on the employer's site.
+
+When you change your profile mid-application, the agent calls `refresh_job` and rechecks the
+affected fields and attachments in the same draft. It asks if none of the required choices fit.
+When scheduling equally preferred jobs, it can use the platform waits in `workspace_overview` to
+choose the next job while respecting your requested order.
 
 Right before the Submit click, your agent reserves the listing in ApplyDesk, so no listing is
 submitted twice. A job counts as submitted only when your agent quotes the employer's confirmation.
-While a job is in progress, the ApplyDesk window refuses to delete documents or remove jobs.
-Quitting ApplyDesk ends the run, and your agent asks you before starting another.
+While a job is in progress, the ApplyDesk window refuses to delete documents, replace a resume or
+remove jobs. Quitting ApplyDesk ends the run, and your agent asks you before starting another.
+
+Your agent never writes or sends email. It skips an application that can only be completed by
+sending one.
 
 A long application takes many steps. Each one counts toward your agent's usage
 limits, and screenshots use more.

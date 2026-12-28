@@ -19,9 +19,18 @@ DISCIPLINE = re.compile(APPLICANT + BOTH_EVENTS + r",? from " + BOTH_DOMAINS + E
 NARROW_DISCIPLINE = re.compile(APPLICANT + rf"(?:{BOTH_EVENTS}|{TERMINATION}|{RESIGNATION}),? from "
                               + rf"(?:{BOTH_DOMAINS}|{WORK}|{SCHOOL})"
                               + r"(?: for (?:cause|misconduct)| (?:in|within) the (?:past|last) \d+ years?)?" + END, re.I)
+# The user's No also answers these narrower questions; a Yes never does, because it does not say which event took place.
+PAST = r"(?:(?:have you|has the applicant) (?:ever |previously )?been|were you(?: ever| previously)?) "
+INVOLUNTARY = re.compile(PAST + rf"(?:involuntarily )?{TERMINATION}(?: or {RESIGNATION})?,? (?:from|by) "
+                         r"(?:(?:any|an?|your) )?(?:previous |prior |former |past )?(?:employers?|jobs?|positions?|employment)" + END, re.I)
+OFFENCE = r"(?:(?:an?|any) )?(?:felony|misdemeanou?r|crime|criminal offen[cs]e)"
+CONVICTION = re.compile(PAST + rf"convicted of {OFFENCE}(?:{ALTERNATIVE}{OFFENCE})*"
+                        r"(?: (?:in|within) the (?:past|last) \d+ years?)?" + END, re.I)
+
+
 def disciplinary_question(wording, value):
     """Release a saved answer for the applicant's matching employment or academic disclosure."""
     if value not in {"yes", "no"} or not isinstance(wording, str):
         return False
-    patterns = (DISCIPLINE, NARROW_DISCIPLINE) if value == "no" else (DISCIPLINE,)
+    patterns = (DISCIPLINE, NARROW_DISCIPLINE, INVOLUNTARY, CONVICTION) if value == "no" else (DISCIPLINE,)
     return any(pattern.fullmatch(line.strip(" *:")) for line in re.split(r"[\n?!;]|(?<=\.)\s+", wording) for pattern in patterns)

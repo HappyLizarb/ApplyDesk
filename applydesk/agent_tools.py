@@ -1,7 +1,5 @@
 """Run the agent's MCP tool calls against the workspace; unknown tools and malformed arguments fail closed."""
 
-import hashlib
-
 from .agent_contract import object_fields, string
 from .agent_facts import record_facts
 from .applicant_access import ApplicantAccess
@@ -10,49 +8,52 @@ from .job_saving import save_listing
 from .profile import model_profile
 from .public_source import listing
 from .run_records import run_report
+from .submission_pace import overview_pace
 from .tool_catalog import AGENT_DEFINITIONS
 from .writing_style import style_for_agent
 
 RECENT_RUNS = 10
 
 
-def workspace_inventory(workspace):
+def workspace_inventory(workspace, *, show_pace=True):
     """List saved jobs and library documents with exact IDs, without credentials or document text."""
     resumes = {resume["id"]: resume for resume in workspace.resumes.list()}
     documents = []
     for doc in workspace.docs.manifest.copy().values():
-        if doc.get("removed_from_library_at") or (doc["kind"] == "resume" and doc["id"] not in resumes):
+        if doc["kind"] == "resume" and doc["id"] not in resumes:
             continue
+        if doc.get("document_type") == "cover_letter":
+            continue  # A letter belongs to one job; begin_job hands that job its own, so none is offered for another.
         item = {key: doc.get(key) for key in ("id", "kind", "document_type", "title", "filename")}
         if doc["kind"] == "resume":
             item.update({key: resumes[doc["id"]][key] for key in ("category", "years", "levels")})
         documents.append(item)
-    jobs = [{**{key: job.get(key) for key in ("id", "company", "title")}, "status": job.get("manual_status") or job["status"],
-             "manually_set": bool(job.get("manual_status"))} for job in workspace.store.all("job") if not job.get("removed_at")]
+    saved = workspace.store.all("job")
+    pace = overview_pace(workspace, saved) if show_pace else {}
+    jobs = []
+    for job in saved:
+        if job.get("removed_at"):
+            continue
+        item = {key: job.get(key) for key in ("id", "company", "title")}
+        item.update(status=job.get("manual_status") or job["status"], manually_set=bool(job.get("manual_status")))
+        if job["id"] in pace:
+            item["pace"] = pace[job["id"]]
+        jobs.append(item)
     return {"jobs": jobs, "documents": documents}
 
 
-# Document fields the agent may read; storage paths of the originals stay private.
-DOCUMENT_FIELDS = ("id", "kind", "filename", "title", "document_type", "blocks", "text", "source_sha256", "sha256",
-                   "docx_sha256", "template_id", "image_paths", "source_image_paths", "confirmed", "warnings")
+# What the agent reads of a document; storage paths and hashes stay private.
+DOCUMENT_FIELDS = ("id", "kind", "filename", "title", "document_type", "text", "warnings")
 
 
 def document_record(workspace, document_id):
-    """Verify a library file's original bytes and return its readable content and preview hashes."""
+    """A library file's text, given only while its saved bytes are unchanged."""
     docs, record = workspace.docs, workspace.docs.get(document_id)
-    if record.get("removed_from_library_at"):
-        raise ValueError("This upload was deleted from ApplyDesk.")
     if record["kind"] in {"document", "resume"}:
-        docs.verify(document_id)
+        docs.verified_upload(record)
     else:
-        if hashlib.sha256(docs.asset(record["source_path"]).read_bytes()).hexdigest() != record["source_sha256"]:
-            raise ValueError("Source file changed; upload it again.")
-        if record["kind"].endswith("_template"):
-            docs._verify_template(record)
-    result = {key: record[key] for key in DOCUMENT_FIELDS if key in record}
-    paths = record.get("image_paths", []) + record.get("source_image_paths", [])
-    result["image_sha256"] = {path: hashlib.sha256(docs.asset(path).read_bytes()).hexdigest() for path in paths}
-    return result
+        docs.original_bytes(document_id)  # A transcript: refused if its file no longer matches what was uploaded.
+    return {key: record[key] for key in DOCUMENT_FIELDS if key in record}
 
 
 def job_record(workspace, job_id):
@@ -73,10 +74,12 @@ class AgentTools:
         access = ApplicantAccess(engine.runs)
         # Run tool -> handler taking the calling helper session and the checked arguments.
         self.run_tools = {"start_application_run": self.runs.start, "end_application_run": self.runs.end,
-                          "begin_job": self.runs.jobs.begin, "record_job_outcome": self.runs.jobs.outcome,
+                          "begin_job": self.runs.jobs.begin, "refresh_job": self.runs.jobs.refresh,
+                          "record_job_outcome": self.runs.jobs.outcome,
+                          "write_cover_letter": self.runs.jobs.write_cover_letter,
                           "reserve_submission": self.runs.jobs.reserve, "record_submission": self.runs.jobs.record_submission,
-                          "employer_account": access.account, "disciplinary_answer": access.discipline,
-                          "sign_in_code": access.sign_in_code}
+                          "employer_account": access.account, "record_account_outcome": access.record_account_outcome,
+                          "sign_in_code": access.sign_in_code, "disciplinary_answer": access.discipline}
 
     def call(self, session_id, name, data):
         """Check the tool name and exact argument set before running its handler."""
@@ -109,8 +112,8 @@ class AgentTools:
     def overview(self):
         """Add the open run and the most recent application runs to the job and document inventory."""
         runs = sorted(self.w.store.all("application_run"), key=lambda run: run.get("started_at", ""))
-        with self.runs.lock:
-            run = self.runs.open_run()
-            open_run = self.runs.report(run) if run else None
+        # The hub already holds the workspace lock throughout this snapshot.
+        run = self.runs.open_run()
+        open_run = self.runs.report(run) if run else None
         return {"open_run": open_run, "application_runs": [run_report(run) for run in runs[-RECENT_RUNS:]],
-                **workspace_inventory(self.w)}
+                **workspace_inventory(self.w, show_pace=not open_run or open_run["mode"] == "submit")}

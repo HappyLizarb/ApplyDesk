@@ -4,9 +4,8 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunparse
 
 TRACKING = {"source", "ref", "referrer", "gh_src", "lever-origin", "lever-source[]", "trackingid"}
-
-
 PLATFORM_HOSTS = {"linkedin.com", "joinhandshake.com"}
+LISTING_URL_ERROR = "The public listing needs its observed HTTP or HTTPS URL."
 
 
 def canonical_url(url):
@@ -24,15 +23,17 @@ def canonical_url(url):
     return urlunparse((parsed.scheme.lower(), netloc, path, "", urlencode(sorted(query)), ""))
 
 
-def require_public_listing(url):
-    """Retired platform sessions cannot be reopened through the public reader or application path."""
+def public_job_url(url, error="Enter a public HTTP or HTTPS job URL without credentials."):
+    """Accept a web address without embedded credentials, without opening the link."""
     parsed = urlsplit(url)
-    if _platform(parsed.hostname or ""):
-        raise ValueError("Find and read this job on its public employer careers site; job-platform connections are no longer used.")
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError(error)
     return url
 
 
-def _platform(host):
-    """Compare complete host boundaries so unrelated employer domains remain available."""
-    normalized = host.lower().rstrip(".")
-    return any(normalized == platform or normalized.endswith("." + platform) for platform in PLATFORM_HOSTS)
+def require_public_listing(url):
+    """Only new captures need an employer site. Hand-entered links and saved imports can name a job board."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    if any(host == platform or host.endswith("." + platform) for platform in PLATFORM_HOSTS):
+        raise ValueError("Find and read this job on its public employer careers site; listings on job platforms are not saved.")
+    return public_job_url(url, LISTING_URL_ERROR)

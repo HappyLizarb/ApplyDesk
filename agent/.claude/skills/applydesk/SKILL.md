@@ -14,9 +14,17 @@ work in the user's Chrome, and ApplyDesk checks and records each step.
 2. Work in Chrome only with the Claude in Chrome tools that use the screen: screenshots,
    clicks, typing, keys, scrolling, navigation, tabs and file upload. This folder turns off the
    tools that read a page's code or structure, because employers hide honeypot fields. Never
-   ask to turn them on or work around them. The one exception is the lookup of the resume upload
-   field described in the `forms` rules.
-3. Open each job with `navigate` and `newTab: true`. For resume uploads, use `find` with the
-   exact query in `forms`, then `file_upload` with the returned reference and the resume path
-   from `begin_job`. Call each tool on its own, outside a batch.
-4. Apply in this conversation, one job at a time. Ask the user in chat whenever you need them.
+   ask to turn them on or work around them. The only lookup allowed is the upload step below.
+3. Open each job with `navigate` and `newTab: true`. For a visible upload field, run `find` alone
+   with `resume file upload input`, `transcript file upload input` or `cover letter file upload input`.
+   Use only the reference matching that visible control. Run `file_upload` with one path exactly as
+   `begin_job`, `refresh_job` or `write_cover_letter` returned it for the job in progress. Call each tool on its
+   own, outside a batch. Upload nothing else.
+4. Never write or send email, in any app or on any site. Skip an application that can only be
+   completed by sending one.
+5. Apply in this conversation. You may have up to five sub-agents fill forms at once, one job each
+   in a tab of its own (`workflow`, Sub-agents). Tell each one to use this skill first. Only you,
+   the main agent, review each finished form, reserve its submission, click Submit and record the
+   result. Ask the user in chat whenever you need them.
+6. Follow `forms` for sign-in. Create an employer account only when required. Ask the user
+   before starting password recovery. Account actions never count as job submissions.

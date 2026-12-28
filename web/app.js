@@ -2,6 +2,7 @@ import {state,refresh,toast,api} from './ui.js';
 import {renderApplications} from './applications.js';
 import {renderProfile} from './profile.js';
 import {renderAccounts,updateAccounts} from './accounts.js';
+import {syncConnections} from './profile-connections.js';
 
 const views={applications:renderApplications,profile:renderProfile,accounts:renderAccounts};
 
@@ -29,6 +30,7 @@ async function start() {
     window.addEventListener('hashchange',navigate);
     window.addEventListener('workspace-updated',()=>{
       const main=document.querySelector('#main');
+      syncConnections();
       if(state.view==='accounts')updateAccounts(main);
       if(state.view!=='applications')return;
       const focused=main.querySelector('select[data-job-status]:focus');

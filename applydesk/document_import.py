@@ -2,7 +2,6 @@
 
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 from io import BytesIO
@@ -24,41 +23,9 @@ PDFTOPPM = os.environ.get("APPLYDESK_PDFTOPPM") or shutil.which("pdftoppm") or R
 SANDBOX = "/usr/bin/sandbox-exec"
 NO_NETWORK = "(version 1)(allow default)(deny network-outbound (remote ip))(deny network-inbound (local ip))"
 PART = re.compile(r"word/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$")
-
-
-def selected_resume(path, expected=None):
-    """Read a bounded regular file through its parent directory and validate its picker identity."""
-    try:
-        if not path.is_absolute() or path.is_symlink():
-            raise ValueError("Choose the original resume file in place of a link.")
-        canonical = path.parent.resolve(strict=True) / path.name
-        flags = os.O_RDONLY | os.O_NOFOLLOW
-        parent = os.open(canonical.parent, flags | os.O_DIRECTORY)
-        try:
-            directory = os.fstat(parent)
-            info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
-            binding = {"path": str(path), "canonical": str(canonical), "device": info.st_dev, "inode": info.st_ino,
-                       "parent_device": directory.st_dev, "parent_inode": directory.st_ino,
-                       "birth_time": getattr(info, "st_birthtime", None)}
-            if expected is not None and binding != expected:
-                raise ValueError("The selected resume moved or was replaced. Choose the original file again.")
-            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_UPLOAD:
-                raise ValueError("The selected resume must be a nonempty file no larger than 20 MB.")
-            with os.fdopen(os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent), "rb") as file:
-                before = os.fstat(file.fileno())
-                if not os.path.samestat(before, info):
-                    raise ValueError("The selected resume changed. Choose it again.")
-                data = file.read(MAX_UPLOAD + 1)
-                after = os.fstat(file.fileno())
-        finally:
-            os.close(parent)
-        if (len(data) != before.st_size or len(data) != after.st_size or after.st_mtime_ns != before.st_mtime_ns
-                or canonical != path.parent.resolve(strict=True) / path.name
-                or not os.path.samestat(info, path.stat(follow_symlinks=False))):
-            raise ValueError("The selected resume changed. Choose it again.")
-    except (OSError, RuntimeError):
-        raise ValueError("The selected resume is unavailable. Choose the original file again in Profile.") from None
-    return data, binding
+# A resume that can no longer be read as it was saved has one remedy: uploading it again in its place.
+REPLACE_IN_PROFILE = "Use Replace in Profile to upload it again."
+RESUME_CHANGED = "The selected resume changed. " + REPLACE_IN_PROFILE
 
 
 def validate_upload(filename, data):
@@ -82,9 +49,10 @@ def validate_package(data):
             entries = archive.infolist()
             if len(entries) > 3000 or sum(item.file_size for item in entries) > 100 * 1024 * 1024:
                 raise ValueError("The DOCX package is too large to process safely.")
-            if len({entry.filename for entry in entries}) != len(entries):
+            names = {entry.filename for entry in entries}
+            if len(names) != len(entries):
                 raise ValueError("The DOCX package contains ambiguous duplicate entries.")
-            if "word/document.xml" not in archive.namelist():
+            if "word/document.xml" not in names:
                 raise ValueError("The file does not contain a DOCX document.")
             for entry in entries:
                 if any(part in entry.filename.lower() for part in ("vbaproject", "embeddings/", "activex/")):
@@ -104,51 +72,41 @@ def parse_xml(data):
     return etree.fromstring(data, parser)
 
 
-def paragraph_nodes(paragraph):
-    # Exclude nested text-box paragraphs so their text appears only once.
-    return [node for node in paragraph.iter() if node.tag in {W + "t", W + "tab", W + "br"}
-            if next(node.iterancestors(W + "p"), None) is paragraph]
+def _paragraph_text(paragraph):
+    """Preserve tabs and line breaks while leaving nested text boxes for their own paragraphs."""
+    parts = []
+    for node in paragraph.iter(W + "t", W + "tab", W + "br"):
+        if next(node.iterancestors(W + "p"), None) is paragraph:
+            parts.append("\t" if node.tag == W + "tab" else "\n" if node.tag == W + "br" else node.text or "")
+    return "".join(parts) if parts else None
+
+
+def docx_paragraphs(path):
+    """The text of each paragraph in the body, headers, footers and notes, in document order."""
+    paragraphs = []
+    with ZipFile(path) as archive:
+        for name in sorted(filter(PART.fullmatch, archive.namelist())):
+            for paragraph in parse_xml(archive.read(name)).iter(W + "p"):
+                text = _paragraph_text(paragraph)
+                if text is not None:
+                    paragraphs.append(text)
+    return paragraphs
 
 
 def read_docx(path):
-    # Read body, header and table paragraphs using stable DOCX part and paragraph IDs.
-    blocks = []
-    with ZipFile(path) as archive:
-        for name in sorted(filter(PART.fullmatch, archive.namelist())):
-            root = parse_xml(archive.read(name))
-            field_depth = 0
-            for index, paragraph in enumerate(root.iter(W + "p")):
-                starts = len(paragraph.xpath('.//w:fldChar[@w:fldCharType="begin"]', namespaces=NS))
-                ends = len(paragraph.xpath('.//w:fldChar[@w:fldCharType="end"]', namespaces=NS))
-                inside_field = field_depth > 0
-                field_depth = max(0, field_depth + starts - ends)
-                nodes = paragraph_nodes(paragraph)
-                if not nodes:
-                    continue
-                text = "".join(node_text(node) for node in nodes)
-                style = paragraph.find("w:pPr/w:pStyle", NS)
-                protected = inside_field or bool(paragraph.xpath(".//w:fldChar | .//w:instrText | .//w:fldSimple | .//w:hyperlink | .//w:ins | .//w:del", namespaces=NS))
-                blocks.append({"id": f"{name}#p{index}", "text": text,
-                               "style": style.get(W + "val") if style is not None else "Normal",
-                               "editable": not protected, "uneditable": protected,
-                               "mixed_runs": len(nodes) > 1})
-    return {"blocks": blocks, "text": "\n".join(block["text"] for block in blocks)}
+    """A DOCX file's readable text, one paragraph after another."""
+    return "\n".join(docx_paragraphs(path))
 
 
-def node_text(node):
-    # Keep tabs and line breaks in extracted paragraph text.
-    return "\t" if node.tag == W + "tab" else "\n" if node.tag == W + "br" else node.text or ""
-
-
-def read_pdf(path):
-    # Text extraction is intentionally separate from OCR and never invents scan text.
+def read_pdf(path, *, with_page_count=False):
+    """Read the text layer and, when rendering the same file, reuse its page count."""
     with pdfplumber.open(path) as pdf:
-        if len(pdf.pages) > MAX_PAGES:
+        page_count = len(pdf.pages)
+        if page_count > MAX_PAGES:
             raise ValueError(f"Documents may contain at most {MAX_PAGES} pages.")
-        lines = ["\n".join(line["text"] for line in page.extract_text_lines(return_chars=False))
-                 for page in pdf.pages]
-    text = "\n\n".join(lines)
-    return {"text": text, "needs_manual_entry": not bool(text.strip())}
+        text = "\n\n".join("\n".join(line["text"] for line in page.extract_text_lines(return_chars=False))
+                           for page in pdf.pages)
+        return (text, page_count) if with_page_count else text
 
 
 def run_renderer(command, input_bytes=None):
@@ -176,11 +134,12 @@ def render_docx(source, directory):
     return result, render_pdf(result, directory)
 
 
-def render_pdf(source, directory):
+def render_pdf(source, directory, *, page_count=None):
     # Bound preview expansion; a valid PDF must render every page for later review.
     data = source if isinstance(source, bytes) else None
-    with pdfplumber.open(BytesIO(data) if data is not None else source) as pdf:
-        page_count = len(pdf.pages)
+    if page_count is None:
+        with pdfplumber.open(BytesIO(data) if data is not None else source) as pdf:
+            page_count = len(pdf.pages)
     if not 1 <= page_count <= MAX_PAGES:
         raise ValueError(f"PDF previews require between 1 and {MAX_PAGES} pages.")
     directory.mkdir(parents=True, exist_ok=True)

@@ -1,12 +1,10 @@
 """Uploaded resumes stay verified evidence that the agent reads by ID."""
 
 import copy
-import hashlib
 import uuid
 
 from workspace_fixture import WorkspaceFixture
 from applydesk.document_deletion import DocumentDeletion
-from applydesk.tool_catalog import agent_tool_schemas
 
 
 class ReadDocumentTests(WorkspaceFixture):
@@ -24,12 +22,10 @@ class ReadDocumentTests(WorkspaceFixture):
         before = source.read_bytes()
         original = copy.deepcopy(self.w.docs.manifest)
         result = self.read_document("resume")
-        self.assertEqual((result["text"], result["blocks"]), (self.resume["text"], self.resume["blocks"]))
-        self.assertEqual(result["source_sha256"], hashlib.sha256(before).hexdigest())
+        self.assertEqual(result, {"id": "resume", "kind": "resume", "filename": "resume.pdf", "document_type": "resume",
+                                  "text": self.resume["text"]})  # No storage path, hash or preview reaches the agent.
         self.assertEqual(source.read_bytes(), before)
         self.assertEqual(self.w.docs.manifest, original)
-        schema = next(tool["input_schema"] for tool in agent_tool_schemas() if tool["name"] == "read_document")
-        self.assertEqual((schema["required"], schema["additionalProperties"]), (["document_id"], False))
 
     def test_read_document_rejects_unknown_ids_and_arbitrary_paths(self):
         """Document reading stays inside the workspace manifest and never opens raw paths."""
