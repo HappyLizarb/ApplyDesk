@@ -35,8 +35,8 @@ asking the user (topic `workflow`, Sub-agents).
      see or operate the picker, ask the user to attach the file. Never inspect page elements.
      Claude Code follows its own upload skill instead.
   2. Verify the selected file before clicking Open. Attach one file at a time.
-  3. Check the file name in a screenshot: the resume keeps the user's file name, a transcript is
-     `Transcript.pdf` or `Transcript.docx`, and a cover letter ends in `Cover Letter.pdf`. Then
+  3. Check the file name in a screenshot. The resume must match the staged PDF name, a transcript is
+     `Transcript.pdf`, and a cover letter ends in `Cover Letter.pdf`. Then
      correct any resume autofill against the profile.
 - If a required file is missing or an upload fails, finish the other fields and ask the user
   to attach the requested document. Record `needs_input` until the attachment is visible. Do not

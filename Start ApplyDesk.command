@@ -4,7 +4,6 @@ program="${0:A:h}"
 resources="${program:h}"
 if [[ -f "$resources/../Info.plist" && -x "$resources/Runtime/python/bin/python3" ]]; then
   interpreter="$resources/Runtime/python/bin/python3"
-  export APPLYDESK_SOFFICE="$resources/Runtime/LibreOffice.app/Contents/MacOS/soffice"
   export APPLYDESK_PDFTOPPM="$resources/pdf-preview"
   export APPLYDESK_LAUNCHER="$resources/../MacOS/ApplyDesk"
 else

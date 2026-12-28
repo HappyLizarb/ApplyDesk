@@ -6,33 +6,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from docx import Document
-from docx.shared import Inches, Pt
 from reportlab.pdfgen import canvas
 
-from applydesk.document_import import validate_upload
+from applydesk.document_import import MAX_UPLOAD, validate_upload
 from applydesk.documents import DocumentService
-
-
-def sample_docx():
-    # This synthetic fixture includes table and header text missed by simple readers.
-    document = Document()
-    section = document.sections[0]
-    section.top_margin = section.bottom_margin = Inches(0.65)
-    document.styles["Normal"].font.name = "Arial"
-    document.styles["Normal"].font.size = Pt(10)
-    section.header.paragraphs[0].text = "SAMPLE PROFILE"
-    document.add_heading("Alex Sample", 0)
-    document.add_paragraph("alex@example.test | San Francisco")
-    document.add_heading("Experience", 1)
-    paragraph = document.add_paragraph("Software intern\t2025")
-    paragraph.add_run("\nBuilt a tested scheduling tool.")
-    table = document.add_table(rows=1, cols=2)
-    table.cell(0, 0).text = "Education"
-    table.cell(0, 1).text = "Example University"
-    stream = BytesIO()
-    document.save(stream)
-    return stream.getvalue()
 
 
 def sample_pdf():
@@ -48,19 +25,28 @@ def sample_pdf():
     return stream.getvalue()
 
 
+def legacy_upload(service, identity):
+    """Simulate an old non-PDF upload alongside its existing cached PDF preview."""
+    record = service.get(identity)
+    source = f"{identity}/original.docx"
+    data = b"legacy source"
+    (service.root / source).write_bytes(data)
+    return service._save({**record, "source_path": source, "filename": "Original.docx",
+                          "source_sha256": hashlib.sha256(data).hexdigest()})
+
+
 def saved_letter(service, job_id):
-    """Save a cover letter's record and files as write_cover_letter leaves them, without running a renderer."""
-    docx, pdf, identity = sample_docx(), sample_pdf(), "saved-letter"
+    """The saved PDF from an earlier release must work even without the old editable source."""
+    pdf, identity = sample_pdf(), "saved-letter"
     directory = service.root / identity
     directory.mkdir()
-    (directory / "letter.docx").write_bytes(docx)
     (directory / "preview.pdf").write_bytes(pdf)
     (directory / "page.png").write_bytes(b"synthetic preview")
     return service._save({"id": identity, "kind": "document", "document_type": "cover_letter", "job_id": job_id,
                           "filename": "Letter.pdf", "title": "Saved letter", "docx_path": f"{identity}/letter.docx",
                           "pdf_path": f"{identity}/preview.pdf", "image_paths": [f"{identity}/page.png"],
-                          "text": "Saved letter text",
-                          "sha256": hashlib.sha256(pdf).hexdigest(), "docx_sha256": hashlib.sha256(docx).hexdigest()})
+                          "text": "Saved letter text", "letter_text": "Saved letter text",
+                          "sha256": hashlib.sha256(pdf).hexdigest(), "docx_sha256": hashlib.sha256(b"old").hexdigest()})
 
 
 class DocumentTests(unittest.TestCase):
@@ -73,22 +59,21 @@ class DocumentTests(unittest.TestCase):
         # Do not retain synthetic identity information in the application workspace.
         self.temporary.cleanup()
 
-    def test_filename_and_package_validation(self):
-        # Upload validation happens before any renderer touches untrusted files.
-        for filename, data in (("../resume.pdf", b"%PDF-test"), ("fake.docx", b"wrong"),
-                               ("resume.txt", b"text"), ("empty.pdf", b"")):
+    def test_filename_and_size_validation(self):
+        """Upload validation precedes any attempt to render untrusted files."""
+        for filename, data in (("../resume.pdf", b"%PDF-test"), ("resume.txt", b"text"), ("empty.pdf", b""),
+                               ("long.pdf", b"%PDF-" + bytes(MAX_UPLOAD))):
             with self.subTest(filename=filename), self.assertRaises(ValueError):
                 validate_upload(filename, data)
 
-    def test_profile_docx_preserves_original_header_and_table_with_rendered_preview(self):
-        """Profile extraction retains content in the header and table, plus every original byte."""
-        data = sample_docx()
-        record = self.service.import_file("profile.docx", data, "profile")
-        self.assertEqual(self.service.asset(record["source_path"]).read_bytes(), data)
-        self.assertIn("Education", record["text"])
-        self.assertIn("SAMPLE PROFILE", record["text"])
-        self.assertEqual(len(record["image_paths"]), 1)
-        self.assertTrue(self.service.asset(record["image_paths"][0]).read_bytes().startswith(b"\x89PNG"))
+    def test_only_pdf_uploads_are_accepted(self):
+        """Reject both an unsupported extension and a renamed non-PDF before publishing anything."""
+        for kind in ("resume", "transcript", "profile"):
+            for filename, data in (("wrong.docx", sample_pdf()), ("renamed.pdf", b"PK\x03\x04")):
+                with self.subTest(kind=kind, filename=filename), self.assertRaises(ValueError):
+                    self.service.import_file(filename, data, kind)
+        self.assertEqual(self.service.manifest, {})
+        self.assertEqual(list(self.service.root.iterdir()), [])
 
     def test_transcript_pdf_remains_the_original_after_text_extraction(self):
         """Transcript import keeps the same PDF for download and records a readable preview."""
@@ -104,16 +89,16 @@ class DocumentTests(unittest.TestCase):
         """A resume gets all that an import gives a transcript, plus a title and its previewed PDF's hash."""
         pdf = sample_pdf()
         transcript = self.service.import_file("Resume.pdf", pdf, "transcript")
-        for filename, data in (("Resume.pdf", pdf), ("Resume.docx", sample_docx())):
+        for filename in ("Resume.pdf", "Resume.PDF"):
             with self.subTest(filename=filename):
-                record = self.service.import_file(filename, data, "resume")
+                record = self.service.import_file(filename, pdf, "resume")
                 self.assertLessEqual(set(transcript), set(record))
                 self.assertEqual((record["document_type"], record["title"]), ("resume", filename))
-                self.assertEqual(record["source_path"], record["id"] + "/original" + Path(filename).suffix)
+                self.assertEqual(record["source_path"], record["id"] + "/original.pdf")
                 previewed = self.service.asset(record["pdf_path"]).read_bytes()
                 self.assertEqual(record["sha256"], hashlib.sha256(previewed).hexdigest())
                 self.assertTrue(self.service.verify(record["id"]))
-                self.assertEqual(self.service.original_bytes(record["id"]), data)
+                self.assertEqual(self.service.original_bytes(record["id"]), pdf)
         self.assertEqual(self.service.original_bytes(transcript["id"]), pdf)
 
     def test_original_bytes_are_refused_once_the_stored_file_changed(self):
@@ -131,6 +116,7 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(reopened.list_documents(), [letter])
         self.assertEqual(reopened.get(letter["id"])["job_id"], "example-job")
         self.assertTrue(reopened.verify(letter["id"]))
+        self.assertEqual(reopened.verified_upload(letter), reopened.asset(letter["pdf_path"]).read_bytes())
         reopened.asset(letter["pdf_path"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed on disk"):
             reopened.verify(letter["id"])

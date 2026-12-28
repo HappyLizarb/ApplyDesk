@@ -10,6 +10,7 @@ from unittest.mock import patch
 from applydesk.hub_runs import HubRuns
 from applydesk.upload_staging import UploadStaging, staging_root, upload_name
 from hub_fixture import HubFixture
+from test_documents import legacy_upload, saved_letter
 
 
 class StagingRootTests(unittest.TestCase):
@@ -119,9 +120,9 @@ class UploadStagingTests(unittest.TestCase):
         self.assertEqual([path.name for path in self.data.iterdir()], [])
 
     def test_a_file_name_is_made_safe_as_one_path_component(self):
-        kept = ("Jane Example — Resume.PDF", "Resume:Example.pdf", "my.resume.v2.pdf", "Résumé <final>.docx", "Resume")
+        kept = ("Jane Example — Resume.PDF", "Resume:Example.pdf", "my.resume.v2.pdf", "Résumé <final>.pdf", "Resume")
         changed = {"folder/Resume.pdf": "folder-Resume.pdf", "..\\Resume.pdf": "-Resume.pdf", ".hidden.pdf": "hidden.pdf",
-                   "..pdf": "Document.pdf", " .docx": "Document.docx", "Res\x00ume.pdf": "Resume.pdf", "": "Document", "..": "Document",
+                   "..pdf": "Document.pdf", " .pdf": "Document.pdf", "Res\x00ume.pdf": "Resume.pdf", "": "Document", "..": "Document",
                    # An accent typed as its own character joins its letter, so the path has one spelling for the upload hook.
                    "Re\u0301sume\u0301.pdf": "R\u00e9sum\u00e9.pdf"}
         for given, expected in {**dict(zip(kept, kept)), **changed}.items():
@@ -140,16 +141,9 @@ class JobUploadTests(HubFixture):
     job_count = 3
 
     def link_transcripts(self, *schools):
-        """Give each school a stored transcript; the one named word is a DOCX."""
+        """Give each school an original PDF transcript."""
         for school in schools:
-            if school == "word":
-                data = b"synthetic DOCX source"
-                (self.w.docs.root / "transcript-word").mkdir()
-                (self.w.docs.root / "transcript-word/original.docx").write_bytes(data)
-                self.w.docs._save({"id": "transcript-word", "kind": "transcript", "filename": "Official record.docx",
-                                   "source_path": "transcript-word/original.docx", "source_sha256": hashlib.sha256(data).hexdigest()})
-            else:
-                self.document("transcript-" + school, "transcript")
+            self.document("transcript-" + school, "transcript")
         profile = self.w.profile()
         profile["education"] = [{"school_id": school, "institution": "College " + school, "transcript_id": "transcript-" + school}
                                 for school in schools]
@@ -160,7 +154,7 @@ class JobUploadTests(HubFixture):
         return self.w.store.get("application_run", run["id"])
 
     def test_staged_files_are_in_the_saved_run_before_the_reply_and_gone_when_the_job_ends(self):
-        self.link_transcripts("first", "second", "word")
+        self.link_transcripts("first", "second", "third")
         run, seen = self.start(), []
         build = self.w.agent.runs.jobs._brief
 
@@ -184,10 +178,35 @@ class JobUploadTests(HubFixture):
         self.assertEqual([set(item) for item in transcripts], [{"document_id", "school_id", "institution", "filename", "path", "sha256"}] * 3)
         self.assertEqual([(item["school_id"], item["filename"], Path(item["path"]).name) for item in transcripts],
                          [("first", "transcript-first.pdf", "Transcript.pdf"), ("second", "transcript-second.pdf", "Transcript.pdf"),
-                          ("word", "Official record.docx", "Transcript.docx")])
+                          ("third", "transcript-third.pdf", "Transcript.pdf")])
         self.finish(run, self.jobs[0])
         self.assertEqual(([path for path in hashes if Path(path).exists()], self.saved_run(run)["in_progress"]), ([], {}))
         self.assertFalse(self.w.staging.root.exists())
+
+    def test_legacy_transcript_link_survives_but_neither_original_nor_preview_is_staged(self):
+        """Keep the existing school link without giving agents access to the non-PDF original."""
+        self.link_transcripts("old")
+        record = legacy_upload(self.w.docs, "transcript-old")
+        profile = self.w.save_profile(self.w.profile())
+        self.assertEqual(profile["education"][0]["transcript_id"], record["id"])
+        profile["education"][0]["school_id"] = "new"
+        with self.assertRaisesRegex(ValueError, "Choose a saved transcript"):
+            self.w.save_profile(profile)
+        self.assertNotIn(record["id"], [item["id"] for item in self.call("workspace_overview")["documents"]])
+        with self.assertRaisesRegex(ValueError, "Replace this file with a PDF"):
+            self.call("read_document", {"document_id": record["id"]})
+        self.assertEqual(self.begin(self.start(), self.jobs[0])["transcripts"], [])
+        self.assertEqual((self.w.docs.root / record["source_path"]).read_bytes(), b"legacy source")
+
+    def test_existing_letter_stages_only_its_verified_pdf_even_when_the_editable_file_is_gone(self):
+        """Prior generated letters keep working without any conversion or sidecar files."""
+        job = self.jobs[0]
+        record = saved_letter(self.w.docs, job)
+        self.w.store.job(job, cover_id=record["id"], cover_state="generated")
+        letter = self.begin(self.start(), job)["cover_letter"]
+        path = Path(letter["path"])
+        self.assertEqual((path.name, path.read_bytes()), ("Letter.pdf", self.w.docs.asset(record["pdf_path"]).read_bytes()))
+        self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_the_stored_originals_are_never_handed_to_the_agent(self):
         self.link_transcripts("first")

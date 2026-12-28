@@ -53,7 +53,7 @@ def stage_letter(workspace, staging, record):
 
 
 def written_letter(workspace, staging, job):
-    """Offer a prior letter and the agent's original text only if both saved files still verify."""
+    """Offer a prior letter and the agent's original text only if its saved PDF still verifies."""
     record = own_letter(workspace, job)
     if not record:
         return None
@@ -69,12 +69,10 @@ def _transcript(workspace, staging, row, hashes):
     """Verify the original and keep an unchanged file selected in an open browser form intact."""
     identity = row["transcript_id"]
     doc = workspace.docs.get(identity)
-    stored = Path(doc["source_path"])
-    if (doc["kind"] != "transcript" or stored.parent != Path(identity)
-            or stored.name not in {"original.pdf", "original.docx"}):
+    if doc["kind"] != "transcript" or Path(doc["source_path"]) != Path(identity) / "original.pdf":
         raise ValueError("Choose a saved school transcript.")
     data = workspace.docs.original_bytes(identity)
-    name = "Transcript" + stored.suffix
+    name = "Transcript.pdf"
     path = staging.root / identity / name
     if not (hashes.get(str(path)) == doc["source_sha256"] and path.resolve() == path and path.is_file()
             and path.stat().st_nlink == 1 and path.read_bytes() == data):

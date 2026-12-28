@@ -11,7 +11,7 @@ from applydesk.document_deletion import DocumentDeletion
 from applydesk.hub_runs import JOB_IN_PROGRESS
 from hub_fixture import HubFixture
 from workspace_fixture import EmptyWorkspace, WorkspaceFixture
-from test_documents import sample_docx, sample_pdf
+from test_documents import legacy_upload, sample_pdf
 
 
 def resume_upload(filename="Resume.pdf", content=None, **details):
@@ -74,18 +74,18 @@ class ResumeTests(EmptyWorkspace):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.w.resumes.save_details({**good, **bad})
 
-    def test_pdf_and_docx_are_kept_as_exact_copies_inside_the_workspace(self):
-        for filename, content in (("Original.pdf", sample_pdf()), ("Original.docx", sample_docx())):
-            with self.subTest(filename=filename):
-                document = self.upload(filename, content)
-                stored = self.w.docs.asset(document["source_path"])
-                self.assertEqual(stored, self.w.docs.root / document["id"] / ("original" + Path(filename).suffix))
-                self.assertEqual(stored.read_bytes(), content)
-                self.assertEqual(self.w.docs.original_bytes(document["id"]), content)
-                self.assertEqual(document["source_sha256"], hashlib.sha256(content).hexdigest())
-                self.assertTrue(document["text"].strip())
-                self.assertNotIn("template_id", document)
-                self.assertTrue(self.w.docs.verify(document["id"]))
+    def test_pdf_is_kept_as_an_exact_copy_inside_the_workspace(self):
+        """The stored original is the same file used for preview and verification."""
+        content = sample_pdf()
+        document = self.upload("Original.pdf", content)
+        stored = self.w.docs.asset(document["source_path"])
+        self.assertEqual(stored, self.w.docs.root / document["id"] / "original.pdf")
+        self.assertEqual(stored.read_bytes(), content)
+        self.assertEqual(self.w.docs.original_bytes(document["id"]), content)
+        self.assertEqual(document["source_sha256"], hashlib.sha256(content).hexdigest())
+        self.assertTrue(document["text"].strip())
+        self.assertNotIn("template_id", document)
+        self.assertTrue(self.w.docs.verify(document["id"]))
 
     def test_the_users_own_folder_is_never_read_after_import_and_stays_out_of_state(self):
         chosen = Path(self.temp.name) / "Folder chosen by applicant"
@@ -121,11 +121,11 @@ class ResumeTests(EmptyWorkspace):
         """A renderer's own words can name files in the data folder, so they never reach the window."""
         failure = RuntimeError("Document rendering failed: Couldn't open file '/Users/example/data/documents/1/original.pdf'")
         with patch("applydesk.documents.render_pdf", side_effect=failure):
-            with self.assertRaisesRegex(ValueError, r"^Cannot read or preview this resume\. Upload a readable PDF or DOCX\.$"):
+            with self.assertRaisesRegex(ValueError, r"^Cannot read or preview this resume\. Upload a readable PDF\.$"):
                 self.upload()
         with self.assertRaisesRegex(ValueError, r"^Cannot read or preview this resume\."):
             self.upload("Broken.pdf", b"%PDF-1.7 not a real document")
-        with self.assertRaisesRegex(ValueError, "^Upload a nonempty PDF or DOCX"):
+        with self.assertRaisesRegex(ValueError, "^Upload a nonempty PDF"):
             self.upload("Notes.txt", b"plain text")
         self.assertEqual((self.w.docs.manifest, self.w.resumes.list()), ({}, []))
         self.assertEqual([path.name for path in self.w.docs.root.iterdir()], [])
@@ -137,6 +137,23 @@ class ReplacedResumeTests(HubFixture):
     def replace(self, identity="resume", content=None):
         """Upload a file over the named resume, as Replace in the window does."""
         return self.w.import_file(resume_upload("New resume.pdf", content, replace=identity))
+
+    def test_legacy_resume_is_viewable_but_needs_a_pdf_replacement_before_use(self):
+        """An old preview must never be substituted for an applicant's original."""
+        record = legacy_upload(self.w.docs, "resume")
+        self.assertEqual(self.w.docs.preview("resume")["pdf_path"], record["pdf_path"])
+        self.assertEqual(self.w.docs.asset_bytes(record["pdf_path"])[1], b"synthetic PDF source")
+        with self.assertRaisesRegex(ValueError, "asset not found"):
+            self.w.docs.asset_bytes(record["source_path"])
+        self.assertEqual(self.call("workspace_overview")["documents"], [])
+        with self.assertRaisesRegex(ValueError, "Replace this file with a PDF"):
+            self.call("read_document", {"document_id": "resume"})
+        run = self.start()
+        with self.assertRaisesRegex(ValueError, "Replace this file with a PDF"):
+            self.begin(run, self.jobs[0])
+        self.assertEqual((self.w.docs.root / record["source_path"]).read_bytes(), b"legacy source")
+        new = self.replace()
+        self.assertEqual(self.begin(run, self.jobs[0], resume_id=new["id"])["resume"]["filename"], "New resume.pdf")
 
     def test_the_replacement_keeps_the_job_details_and_the_unused_old_file_is_deleted(self):
         self.w.resumes.save_details({"document_id": "resume", "role": "Hardware", "years": "2", "levels": ["Associate"]})

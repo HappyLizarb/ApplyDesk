@@ -4,6 +4,7 @@ from .agent_contract import object_fields, string
 from .agent_facts import record_facts
 from .applicant_access import ApplicantAccess
 from .application_rules import read_rules
+from .documents import is_pdf_upload
 from .job_saving import save_listing
 from .profile import model_profile
 from .public_source import listing
@@ -20,6 +21,8 @@ def workspace_inventory(workspace, *, show_pace=True):
     resumes = {resume["id"]: resume for resume in workspace.resumes.list()}
     documents = []
     for doc in workspace.docs.manifest.copy().values():
+        if not is_pdf_upload(doc):
+            continue  # Older uploads may have a PDF preview but no PDF original.
         if doc["kind"] == "resume" and doc["id"] not in resumes:
             continue
         if doc.get("document_type") == "cover_letter":

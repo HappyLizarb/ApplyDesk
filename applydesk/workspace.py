@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .discovery import public_job_url
 from .document_deletion import DocumentDeletion
-from .documents import DocumentService
+from .documents import DocumentService, is_pdf_upload
 from .employer_accounts import EmployerAccounts
 from .job_saving import find_duplicate
 from .local_secrets import LocalSecrets
@@ -62,7 +62,7 @@ class Workspace:
         """Save confirmed facts; forms already filled with the earlier answers need the user's check."""
         if isinstance(data, dict):
             data = {**data, "industries": self.resumes.roles()}  # Roles are edited on each resume, never here.
-        transcripts = {key for key, record in self.docs.manifest.items() if record["kind"] == "transcript"}
+        transcripts = {key for key, record in self.docs.manifest.items() if record["kind"] == "transcript" and is_pdf_upload(record)}
         self.store.put("profile", "main", validate_profile(data, self.profile(), transcripts))
         self.flag_filled_forms()
         return self.profile()
@@ -152,7 +152,7 @@ class Workspace:
             raise
         except Exception:
             # A renderer's own words can name files in the data folder, and a task's error is shown in the window.
-            raise ValueError("Cannot read or preview this resume. Upload a readable PDF or DOCX.") from None
+            raise ValueError("Cannot read or preview this resume. Upload a readable PDF.") from None
         try:
             if replaced is None:
                 self.resumes.add(record["id"])

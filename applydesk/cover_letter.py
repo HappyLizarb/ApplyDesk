@@ -1,33 +1,25 @@
-"""Lay out a cover letter the agent wrote as a plain business letter; ApplyDesk renders this DOCX to the PDF an employer receives."""
+"""Render the agent's plain-text cover letter directly to a US Letter PDF."""
 
 import re
 from datetime import date
+from html import escape
 from io import BytesIO
-from zipfile import ZIP_DEFLATED, ZipFile
+from pathlib import Path
 
-from lxml import etree
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph
 
-from .document_import import NS, W
 from .upload_staging import upload_name
 
-MAX_LENGTH = 6000  # Characters of letter text; one full page holds about half of that.
+MAX_LENGTH = 6000
 NO_TEXT = "Pass the whole cover letter as text, from the greeting to your sign-off name."
-FONT, SIZE = "Arial", "22"  # 11 pt, written in half-points, in a sans-serif face that Word and LibreOffice both have.
-INCH, GAP = "1440", "240"  # Twentieths of a point: each page margin, and one line of space after a paragraph.
-# Control characters, and the few others XML cannot carry. They print as nothing, and pasted text may hold them.
+FONTS = Path("/System/Library/Fonts/Supplemental")
+MARGIN = 72  # One inch in PDF points.
+# Discard invisible control characters and unpaired surrogates from pasted text.
 UNPRINTABLE = re.compile("[^\t\n\r\x20-\x7e\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
-PACKAGE = "http://schemas.openxmlformats.org/package/2006/"
-OFFICE_DOCUMENT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
-WORD_DOCUMENT = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
-# The two fixed parts that tell a reader where the letter is; none of the user's or the agent's text goes into them.
-CONTENT_TYPES = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                 f'<Types xmlns="{PACKAGE}content-types">'
-                 '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-                 '<Default Extension="xml" ContentType="application/xml"/>'
-                 f'<Override PartName="/word/document.xml" ContentType="{WORD_DOCUMENT}"/></Types>')
-RELATIONSHIPS = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                 f'<Relationships xmlns="{PACKAGE}relationships">'
-                 f'<Relationship Id="rId1" Type="{OFFICE_DOCUMENT}" Target="word/document.xml"/></Relationships>')
 
 
 def applicant_name(identity):
@@ -68,31 +60,6 @@ def letter_text(text):
     return "\n\n".join("\n".join(lines) for lines in letter_paragraphs(text))
 
 
-def letter_docx(identity, text):
-    """Build the letter: the applicant's name and contact line, today's date, then the text as the agent wrote it."""
-    paragraphs = letter_paragraphs(text)
-    document = etree.Element(W + "document", nsmap={"w": NS["w"]})
-    body = _element(document, "body")
-    name, contact = applicant_name(identity), _contact(identity)
-    if name:
-        _paragraph(body, [name], "0" if contact else GAP, bold=True)
-    if contact:
-        _paragraph(body, [contact], GAP)
-    today = date.today()
-    _paragraph(body, [f"{today:%B} {today.day}, {today.year}"], GAP)
-    for lines in paragraphs:
-        _paragraph(body, lines, GAP)
-    section = _element(body, "sectPr")
-    _element(section, "pgSz", w="12240", h="15840")  # US Letter.
-    _element(section, "pgMar", top=INCH, right=INCH, bottom=INCH, left=INCH, header="720", footer="720", gutter="0")
-    package = BytesIO()
-    with ZipFile(package, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
-        archive.writestr("_rels/.rels", RELATIONSHIPS)
-        archive.writestr("word/document.xml", etree.tostring(document, xml_declaration=True, encoding="UTF-8", standalone=True))
-    return package.getvalue()
-
-
 def _plain(value):
     """One line of printable text with single spaces between its words."""
     return " ".join(UNPRINTABLE.sub("", value).split())
@@ -105,23 +72,51 @@ def _contact(identity):
     return " | ".join(filter(None, reach))
 
 
-def _element(parent, name, **attributes):
-    """Add one WordprocessingML element; lxml escapes every value, so no text can become markup."""
-    return etree.SubElement(parent, W + name, {W + key: value for key, value in attributes.items()})
+def _font(text, bold):
+    """Embed only the glyphs used in this paragraph, using a wider character set for multilingual names."""
+    preferred = "Arial Bold" if bold else "Arial"
+    for name in (preferred, "Arial Unicode"):
+        path = FONTS / (name + ".ttf")
+        if not path.is_file():
+            continue
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(path)))
+        glyphs = pdfmetrics.getFont(name).face.charToGlyph
+        if all(ord(char) in glyphs for char in text):
+            return name
+    # The built-in PDF fonts cover Western text on systems without the supplemental fonts.
+    try:
+        text.encode("cp1252")
+    except UnicodeEncodeError:
+        raise ValueError("The available fonts cannot display part of this letter. Review the text before uploading.") from None
+    return "Helvetica-Bold" if bold else "Helvetica"
 
 
-def _paragraph(body, lines, after, bold=False):
-    """Add one left-aligned paragraph in the letter's font; each further line starts after a line break."""
-    paragraph = _element(body, "p")
-    _element(_element(paragraph, "pPr"), "spacing", after=after)
-    run = _element(paragraph, "r")
-    style = _element(run, "rPr")
-    _element(style, "rFonts", ascii=FONT, hAnsi=FONT, eastAsia=FONT, cs=FONT)
-    if bold:
-        _element(style, "b")
-    _element(style, "sz", val=SIZE)
-    _element(style, "szCs", val=SIZE)
-    for index, line in enumerate(lines):
-        if index:
-            _element(run, "br")
-        _element(run, "t").text = line
+def _paragraph(lines, *, bold=False, gap=12):
+    """Keep line breaks explicit and escape all supplied text before ReportLab parses the paragraph."""
+    font = _font("".join(lines), bold)
+    style = ParagraphStyle("Letter", fontName=font, fontSize=11, leading=14, spaceAfter=gap)
+    return Paragraph("<br/>".join(escape(line, quote=False) for line in lines), style)
+
+
+def letter_pdf(identity, text):
+    """Lay out the name, contact details, local date and letter with automatic wrapping and page breaks."""
+    paragraphs = letter_paragraphs(text)
+    name, contact = applicant_name(identity), _contact(identity)
+    story = []
+    if name:
+        story.append(_paragraph([name], bold=True, gap=0 if contact else 12))
+    if contact:
+        story.append(_paragraph([contact]))
+    today = date.today()
+    story.append(_paragraph([f"{today:%B} {today.day}, {today.year}"]))
+    story.extend(_paragraph(lines) for lines in paragraphs)
+
+    output = BytesIO()
+    width, height = letter
+    frame = Frame(MARGIN, MARGIN, width - 2 * MARGIN, height - 2 * MARGIN,
+                  leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    document = BaseDocTemplate(output, pagesize=letter, pageTemplates=[PageTemplate("Letter", frames=[frame])],
+                               title="Cover Letter", author=name)
+    document.build(story)
+    return output.getvalue()

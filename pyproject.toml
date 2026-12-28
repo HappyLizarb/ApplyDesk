@@ -4,18 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "applydesk-local"
-version = "1.1.0"
+version = "1.1.1"
 description = "ApplyDesk's local macOS application service"
 requires-python = ">=3.11"
 dependencies = [
-    "lxml>=6.1.1",
+    "reportlab==4.4.9",
     "pdfplumber==0.11.9",
     "cryptography",
     "mcp>=2.4,<3",
 ]
 
 [project.optional-dependencies]
-test = ["python-docx==1.2.0", "reportlab==4.4.9", "Pillow>=9.1"]
+test = ["Pillow>=9.1"]
 
 [project.scripts]
 applydesk = "applydesk_desktop.run:main"

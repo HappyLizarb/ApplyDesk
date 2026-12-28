@@ -32,7 +32,7 @@ function drawFiles(form,changed) {
   resumes.innerHTML=resumeMarkup();
   bindResumePicker(resumes,redraw);
   resumes.querySelectorAll('[data-resume]').forEach(bindResume);
-  const available=(state.data.uploads||[]).filter(file=>file.kind==='transcript'&&!linked.has(file.id));
+  const available=(state.data.uploads||[]).filter(file=>file.kind==='transcript'&&/\.pdf$/i.test(file.filename)&&!linked.has(file.id));
   for(const school of schools)bindTranscript(school,available,changed,redraw);
   for(const area of form.querySelectorAll('[data-files]')){
     area.querySelectorAll('[data-document]').forEach(button=>button.onclick=()=>openEditor(button.dataset.document,redraw));
@@ -46,7 +46,7 @@ function resumeMarkup() {
   return `<div class="panel-heading"><h3>Resumes</h3></div>
     ${resumes.map(resumeRow).join('')||'<p class="muted small">No resumes yet.</p>'}
     <button type="button" class="quiet profile-add" id="add-resume">Add resume</button>
-    <input type="file" hidden accept=".pdf,.docx" aria-label="Resume">`;
+    <input type="file" hidden accept=".pdf" aria-label="Resume">`;
 }
 
 // Add and every Replace open the same picker; the button that was clicked says which resume the file is for.
@@ -104,7 +104,7 @@ function bindResume(row) {
   row.onkeydown=event=>{if(event.key==='Enter'&&event.target.matches('[data-detail-role],[data-detail-years]')){event.preventDefault();event.target.blur();}};
 }
 
-// Reuse the resume file row. A hidden native picker accepts the same document formats.
+// Reuse the resume file row and PDF picker for each school.
 function bindTranscript(school,available,changed,redraw) {
   const area=school.querySelector('[data-files="transcript"]');
   const {school:id,transcript}=school.dataset;
@@ -114,7 +114,7 @@ function bindTranscript(school,available,changed,redraw) {
   const choices=available.map(item=>`<option value="${h(item.id)}">${h(item.filename)}</option>`).join('');
   area.innerHTML=`<div class="panel-heading"><h3>Transcript · optional</h3>
       <button type="button" class="quiet profile-add" data-pick-transcript>${file?'Replace':'Add'} transcript</button></div>
-    <input type="file" hidden accept=".pdf,.docx" aria-label="Transcript">
+    <input type="file" hidden accept=".pdf" aria-label="Transcript">
     ${file?fileHead(file):'<p class="muted small">No transcript yet.</p>'}
     ${!file&&choices?`<select aria-label="Use a saved transcript"><option value="">Use a saved transcript…</option>${choices}</select>`:''}
     ${pending?'<p class="muted small">Save profile to link this transcript. <button type="button" class="quiet" data-undo-link>Undo</button></p>':''}`;
@@ -155,14 +155,16 @@ export async function openEditor(id,afterDelete=()=>window.dispatchEvent(new Has
     return;
   }
   if(!pending.open||!loading.isConnected)return;
-  const uploaded=document.kind!=='document',title=document.title||document.filename;
+  const title=document.title||document.filename;
   const pages=(document.image_paths||[]).map((path,index)=>
     `<img class="document-page" src="${asset(path)}" alt="Page ${index+1} of ${h(title)}" loading="${index?'lazy':'eager'}">`).join('');
   const body=`<div class="modal-body document-preview" aria-label="Document preview">${pages}<p class="preview-status" role="status" ${pages?'hidden':''}>Page preview unavailable. Download the file to view it.</p></div>`;
-  const files=uploaded?[[document.source_path,document.filename,'Download original']]:[
-    [document.pdf_path,title+'.pdf','Download PDF'],[document.docx_path,title+'.docx','Download DOCX']];
-  const footer=files.filter(([path])=>path).map(([path,name,label])=>`<a href="${asset(path)}" download="${h(name)}">${label}</a>`).join(' · ');
-  // The download links stay together at one end, with Delete at the other.
+  // Earlier uploads in other formats may already have a PDF copy.
+  const original=/\.pdf$/i.test(document.source_path);
+  const path=original?document.source_path:document.pdf_path;
+  const stem=document.kind==='document'?title:title.replace(/\.[^.]+$/,'');
+  const name=original?document.filename:stem+'.pdf';
+  const footer=path?`<a href="${asset(path)}" download="${h(name)}">${original?'Download original':'Download PDF'}</a>`:'';
   const dialog=modal(title,body,`<span>${footer}</span><button class="quiet danger" id="delete-preview-file">Delete file</button>`,'editor-dialog');
   for(const page of dialog.querySelectorAll('.document-page')){
     const unavailable=()=>{page.hidden=true;dialog.querySelector('.preview-status').hidden=false;};

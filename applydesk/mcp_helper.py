@@ -18,7 +18,7 @@ from .app_launch import start_in_background
 from .tool_catalog import AGENT_DEFINITIONS, READ_ONLY_TOOLS, input_schema
 
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/ApplyDesk"
-CALL_TIMEOUT = 200  # Seconds; the slowest call renders a cover letter in two steps of up to 90 seconds each.
+CALL_TIMEOUT = 200  # Seconds, including PDF generation and page previews.
 MAX_RESPONSE = 16 * 1024 * 1024
 NOT_RUNNING = "ApplyDesk is not running for this data folder and could not be started. Open ApplyDesk, then try again."
 # Agents may read only the first 512 characters, so the first paragraph stands alone.

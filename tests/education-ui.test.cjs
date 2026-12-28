@@ -10,7 +10,8 @@ function educationFixture(){
       start:'2016-08-20',end:'2020-05',coursework:'Water chemistry, transport processes and fluid mechanics',gpa:'3.8',gpa_scale:'4.0'},
     {school_id:'graduate',institution:'Example University',degree:'PhD',field:'Physics',start:'2021',end:'2026'},
   ];
-  data.uploads=[{id:'earlier',kind:'transcript',filename:'Earlier transcript.pdf',source_path:'earlier/original.pdf'}];
+  data.uploads=[{id:'earlier',kind:'transcript',filename:'Earlier transcript.pdf',source_path:'earlier/original.pdf'},
+    {id:'old',kind:'transcript',filename:'Other format.docx',source_path:'old/original.docx',pdf_path:'old/preview/original.pdf'}];
   data.profile.transcript_id='earlier';
   return {data,writes:[]};
 }
@@ -59,6 +60,8 @@ async function degreeChecks(page,fixture){
   const schools=page.locator('[data-school]'),first=schools.first();
   await first.waitFor();
   assert.equal(await schools.count(),2);
+  assert.equal(await first.locator('input[type=file]').getAttribute('accept'),'.pdf');
+  assert.equal(await first.locator('option[value="old"]').count(),0);
   await first.locator('select[aria-label="Use a saved transcript"]').selectOption('earlier');
   await first.getByRole('button',{name:'Add degree',exact:true}).click();
   assert.equal(await schools.count(),2);
@@ -121,10 +124,22 @@ async function transcriptChecks(page,fixture){
   assert.deepEqual(await page.locator('[data-school] .file-head strong').allTextContents(),['Earlier transcript.pdf','Certificate.pdf']);
 }
 
+// A previously attached file still opens its cached PDF, never another format renamed as a PDF.
+async function savedCopyChecks(page,fixture){
+  fixture.data.profile.education[0].transcript_id='old';
+  await page.reload();
+  await page.locator('[data-document="old"]').click();
+  const link=page.getByRole('link',{name:'Download PDF',exact:true});
+  assert.equal(await link.getAttribute('download'),'Other format.pdf');
+  assert.equal(await link.getAttribute('href'),'/asset/old/preview/original.pdf');
+  assert.equal(await page.locator('#modal [download]').count(),1);
+}
+
 const fixture=educationFixture();
 browserTest('Independent education entries, degree subentries and scoped transcripts',
   {fixture,route,viewport:{width:1440,height:950}},async page=>{
     page.setDefaultTimeout(5000);
     await degreeChecks(page,fixture);
     await transcriptChecks(page,fixture);
+    await savedCopyChecks(page,fixture);
   });

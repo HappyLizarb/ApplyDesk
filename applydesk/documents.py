@@ -10,9 +10,15 @@ import tempfile
 import threading
 import uuid
 
-from .document_import import (MAX_PAGES, RESUME_CHANGED, read_docx, read_pdf, render_docx, render_pdf, validate_package,
-                              validate_upload)
+from .document_import import MAX_PAGES, RESUME_CHANGED, read_pdf, render_pdf, validate_upload
 from .document_deletion import recover_deletions, remove_unused
+
+
+def is_pdf_upload(record):
+    """Generated letters use their saved PDF. Personal files must be PDF originals."""
+    path = "pdf_path" if record["kind"] == "document" else "source_path"
+    return (Path(record.get(path) or "").suffix.lower() == ".pdf"
+            and Path(record.get("filename") or "").suffix.lower() == ".pdf")
 
 
 class DocumentService:
@@ -41,61 +47,44 @@ class DocumentService:
         self.manifest = records
 
     def import_file(self, filename: str, data: bytes, kind: str) -> dict:
-        # Original filenames are display metadata; UUIDs select every disk location.
-        extension = validate_upload(filename, data)
-        record = {"kind": kind, "filename": filename, "source_sha256": hashlib.sha256(data).hexdigest()}
+        """Keep the original PDF as the single source for downloads and staging."""
+        record = {"kind": kind, "filename": filename}
         if kind == "resume":
             record.update(document_type="resume", title=filename)
-        return self._store("original" + extension, data, record)
+        return self._store("original.pdf", data, record)
 
-    def save_letter(self, job_id: str, filename: str, docx: bytes, letter_text: str) -> dict:
-        """Keep the agent's words separately from the rendered letter, which includes the letterhead."""
-        validate_package(docx)
+    def save_letter(self, job_id: str, filename: str, pdf: bytes, letter_text: str) -> dict:
+        """Keep the agent's words separately from the rendered PDF, which includes the letterhead."""
         record = {"kind": "document", "document_type": "cover_letter", "job_id": job_id, "filename": filename,
-                  "title": filename.removesuffix(".pdf"), "letter_text": letter_text,
-                  "docx_sha256": hashlib.sha256(docx).hexdigest()}
-        return self._store("letter.docx", docx, record)
+                  "title": filename.removesuffix(".pdf"), "letter_text": letter_text}
+        return self._store("letter.pdf", pdf, record)
 
     def _store(self, source_name, data, record):
-        """Publish a complete private document or remove its entire unfinished directory."""
+        """Publish the PDF and its page images together or remove the whole unfinished directory."""
+        validate_upload(record["filename"], data)
         identity = uuid.uuid4().hex
         directory = self.root / identity
         directory.mkdir(mode=0o700)
-        source = directory / source_name
+        pdf = directory / source_name
         try:
-            source.write_bytes(data)
-            record.update(id=identity, created_at=datetime.now(timezone.utc).isoformat())
-            if "source_sha256" in record:  # Only an uploaded original has a source path.
-                record["source_path"] = str(source.relative_to(self.root))
-            self._prepare_import(record, source)
+            pdf.write_bytes(data)
+            text, page_count = read_pdf(pdf)
+            images = render_pdf(pdf, directory / "source-preview", page_count=page_count)
+            digest = hashlib.sha256(data).hexdigest()
+            record.update(id=identity, created_at=datetime.now(timezone.utc).isoformat(), text=text,
+                          pdf_path=str(pdf.relative_to(self.root)), image_paths=[str(path.relative_to(self.root)) for path in images])
+            if record["kind"] != "document":
+                record.update(source_path=record["pdf_path"], source_sha256=digest)
+            if record["kind"] in {"resume", "document"}:
+                record["sha256"] = digest
+            record["warnings"] = ([] if text.strip() else
+                                  ["No extractable text was found. OCR is not included; enter profile facts manually."])
             for path in directory.rglob("*"):
                 path.chmod(0o700 if path.is_dir() else 0o600)
             return self._save(record)
         except Exception:
             shutil.rmtree(directory, ignore_errors=True)
             raise
-
-    def _prepare_import(self, record, source):
-        """Extract readable text and render previews without modifying the uploaded source."""
-        if source.suffix == ".docx":
-            record.update(text=read_docx(source), docx_path=str(source.relative_to(self.root)))
-            pdf, images = render_docx(source, source.parent / "preview")
-        else:
-            record["text"], page_count = read_pdf(source, with_page_count=True)
-            pdf = source
-            images = render_pdf(source, source.parent / "source-preview", page_count=page_count)
-        record.update(pdf_path=str(pdf.relative_to(self.root)),
-                      image_paths=[str(path.relative_to(self.root)) for path in images])
-        if record.get("document_type") in {"resume", "cover_letter"}:
-            record["sha256"] = self._pdf_hash(record)
-        record["warnings"] = ([] if record["text"].strip() else
-                              ["No extractable text was found. OCR is not included; enter profile facts manually."])
-
-    def _pdf_hash(self, record):
-        """Reuse a freshly checked original's digest only when the original is itself the PDF."""
-        if record["pdf_path"] == record.get("source_path"):
-            return record["source_sha256"]
-        return hashlib.sha256(self.asset(record["pdf_path"]).read_bytes()).hexdigest()
 
     def verify(self, document_id):
         """Check a library version without handing the caller its private contents."""
@@ -106,14 +95,13 @@ class DocumentService:
         """Verify a saved record and return the exact bytes to stage, without reopening a checked file."""
         if record["kind"] == "resume":
             source = self._original(record)
-            if self._pdf_hash(record) != record["sha256"]:
+            if record["pdf_path"] != record["source_path"] or record["source_sha256"] != record["sha256"]:
                 raise ValueError(RESUME_CHANGED)
             return source
-        if record["kind"] != "document":
-            raise ValueError("Choose a generated document version.")
+        if record["kind"] != "document" or not is_pdf_upload(record):
+            raise ValueError("Choose a generated PDF document.")
         pdf = self.asset(record["pdf_path"]).read_bytes()
-        if (hashlib.sha256(pdf).hexdigest() != record["sha256"] or
-                hashlib.sha256(self.asset(record["docx_path"]).read_bytes()).hexdigest() != record["docx_sha256"]):
+        if hashlib.sha256(pdf).hexdigest() != record["sha256"]:
             raise ValueError("The saved document changed on disk. Restore the original file before using this attachment.")
         return pdf
 
@@ -165,6 +153,8 @@ class DocumentService:
 
     def _original(self, record):
         """Reject an original that no longer matches the hash saved at import."""
+        if not is_pdf_upload(record):
+            raise ValueError("Replace this file with a PDF in Profile before using it for applications.")
         data = self.asset(record["source_path"]).read_bytes()
         if hashlib.sha256(data).hexdigest() != record["source_sha256"]:
             raise ValueError(RESUME_CHANGED if record["kind"] == "resume" else
@@ -177,7 +167,7 @@ class DocumentService:
         if len(relative.parts) < 2 or relative.is_absolute():
             raise ValueError("Document asset not found.")
         record = self.get(relative.parts[0])
-        allowed = (record.get("source_path"), record.get("pdf_path"), record.get("docx_path"), *record.get("image_paths", []))
+        allowed = (record.get("source_path"), record.get("pdf_path"), *record.get("image_paths", []))
         if path not in allowed:
             raise ValueError("Document asset not found.")
         asset = self.asset(path)
@@ -187,7 +177,7 @@ class DocumentService:
         """Resolve one stored media file of a document; nothing outside the documents folder is ever exposed."""
         relative = Path(path)
         candidate = (self.root / relative).resolve()
-        if (relative.is_absolute() or not candidate.is_relative_to(self.root) or candidate.suffix.lower() not in {".pdf", ".docx", ".png"}
+        if (relative.is_absolute() or not candidate.is_relative_to(self.root) or candidate.suffix.lower() not in {".pdf", ".png"}
                 or any(part.startswith(".") for part in relative.parts) or not candidate.is_file()):
             raise ValueError("Document asset not found.")
         return candidate

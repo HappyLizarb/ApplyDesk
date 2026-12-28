@@ -3,7 +3,7 @@
 from .agent_contract import string
 from .applicant_answers import job_profile
 from .application_history import filled_jobs, previous_applications
-from .cover_letter import letter_docx, letter_name, letter_text
+from .cover_letter import letter_name, letter_pdf, letter_text
 from .document_deletion import DocumentDeletion
 from .employer_accounts import EmployerAccounts
 from .job_uploads import own_letter, stage_letter, stage_resume, staged_file, sync_transcripts, unstage, written_letter
@@ -130,7 +130,7 @@ class HubJobs:
             profile = self._confirmed_profile()
             text, filename = letter_text(data["text"]), letter_name(profile["identity"])
             try:
-                record = self.w.docs.save_letter(job["id"], filename, letter_docx(profile["identity"], text), text)
+                record = self.w.docs.save_letter(job["id"], filename, letter_pdf(profile["identity"], text), text)
             except ValueError:
                 raise
             except Exception:

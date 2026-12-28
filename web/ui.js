@@ -94,7 +94,9 @@ export function modal(title, body, footer='', className='') {
 
 // Wait for the local import to finish so the profile can display the saved file.
 export async function upload(file,kind,details={}) {
-  if (!file || file.size>20*1024*1024) throw new Error('Choose a DOCX or PDF file smaller than 20 MB.');
+  if (!file?.size || file.size>20*1024*1024 || !/\.pdf$/i.test(file.name)) {
+    throw new Error('Upload a nonempty PDF no larger than 20 MB.');
+  }
   const data=await new Promise((resolve,reject)=>{
     const reader=new FileReader(); reader.onerror=reject;
     reader.onload=()=>resolve(reader.result.split(',')[1]); reader.readAsDataURL(file);

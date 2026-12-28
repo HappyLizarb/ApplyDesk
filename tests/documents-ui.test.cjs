@@ -125,7 +125,7 @@ async function layoutChecks(page, fixture) {
 // The job window, not the board, opens the recorded resume even when the library choice differs.
 async function readOnlyDocumentChecks(page, fixture) {
   const archived={id:'archive',kind:'document',title:'Earlier resume',document_type:'resume',
-    image_paths:['archive/page.png'],pdf_path:'archive/record.pdf',docx_path:'archive/record.docx'};
+    image_paths:['archive/page.png'],pdf_path:'archive/record.pdf'};
   fixture.data=workspace();
   fixture.data.documents=[archived];
   fixture.data.jobs[0].attachments=[{kind:'resume',document_id:'archive',filename:'Earlier resume.pdf'}];
@@ -150,9 +150,9 @@ async function readOnlyDocumentChecks(page, fixture) {
 
 // The board opens a letter written for a job and says whether the application used it; other rows show a dash.
 async function coverLetterChecks(page, fixture) {
-  // The record as the service saves a generated letter: a document with its own PDF and DOCX, and no uploaded original.
+  // A generated letter has a PDF and no uploaded original.
   const letter={id:'letter',kind:'document',document_type:'cover_letter',job_id:'job',title:'Example Applicant Cover Letter',
-    filename:'Example Applicant Cover Letter.pdf',image_paths:['letter/page.png'],pdf_path:'letter/preview/letter.pdf',docx_path:'letter/letter.docx'};
+    filename:'Example Applicant Cover Letter.pdf',image_paths:['letter/page.png'],pdf_path:'letter/letter.pdf'};
   const cell=page.locator('tbody tr td:nth-child(4)');
   fixture.data=workspace();
   fixture.data.documents=[letter];
@@ -169,7 +169,7 @@ async function coverLetterChecks(page, fixture) {
   await cell.locator('[data-doc="letter"]').click();
   await page.getByRole('heading',{name:'Example Applicant Cover Letter',exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Download PDF',exact:true}).getAttribute('download'),'Example Applicant Cover Letter.pdf');
-  assert.equal(await page.getByRole('link',{name:'Download DOCX',exact:true}).getAttribute('download'),'Example Applicant Cover Letter.docx');
+  assert.equal(await page.locator('#modal [download]').count(),1);
   await page.locator('#modal .close').click();
   fixture.data.documents=[];
   await page.reload();
@@ -189,9 +189,12 @@ async function resumeUploadChecks(page,fixture) {
     await (await chooser).setFiles({name,mimeType:'application/pdf',buffer:Buffer.from(name)});
   };
   const sent=(name,details={})=>({path:'/api/import',data:{...details,filename:name,kind:'resume',data:Buffer.from(name).toString('base64')}});
-  assert.equal(await area.locator('input[type=file]').getAttribute('accept'),'.pdf,.docx');
+  assert.equal(await area.locator('input[type=file]').getAttribute('accept'),'.pdf');
   assert.equal(await area.locator('input[type=file]').isVisible(),false);
   assert.equal(await area.locator('.resume-row input[type=file]').count(),0);
+  await choose(page.locator('#add-resume'),'Resume.docx');
+  await page.locator('#toast.danger').getByText('Upload a nonempty PDF no larger than 20 MB.',{exact:true}).waitFor();
+  assert.equal(fixture.writes.length,before);
   await choose(page.locator('#add-resume'),'Second <resume>.pdf');
   await page.getByText('Resume added.',{exact:true}).waitFor();
   assert.deepEqual(fixture.writes.at(-1),sent('Second <resume>.pdf'));
@@ -207,7 +210,7 @@ async function resumeUploadChecks(page,fixture) {
   assert.equal(await page.locator('[data-profile-confirmation]').first().textContent(),'Confirmed');
   assert.equal(await page.locator('[name=confirmed]').isChecked(),true);
   // A refused import says why and adds nothing.
-  fixture.failImport='Cannot read or preview this resume. Upload a readable PDF or DOCX.';
+  fixture.failImport='Cannot read or preview this resume. Upload a readable PDF.';
   await choose(page.locator('#add-resume'),'Third.pdf');
   await page.locator('#toast.danger').getByText(fixture.failImport,{exact:true}).waitFor();
   fixture.failImport='';
