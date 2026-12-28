@@ -9,6 +9,7 @@ JOB_OUTCOMES = ["needs_input", "filled", "skipped"]  # Ways a job ends without a
 SUBMISSION_OUTCOMES = ["submitted", "not_sent", "unknown"]  # What the agent saw after its one click.
 ACCOUNT_ACTIONS = ["sign_in", "create_account", "reset_password"]
 ACCOUNT_OUTCOMES = ["confirmed", "rejected", "unknown"]  # Result on the employer portal, independent of submission.
+LINK_PURPOSES = ["confirm_email", "sign_in"]
 # Rule topic -> what it covers; each topic is one markdown file in the rules folder.
 RULE_TOPICS = {
     "workflow": "Screen-only browsing, the tools, and a request from start to finish. Read first.",
@@ -98,6 +99,10 @@ RUN_TOOLS = {
                      "emailed code: signing in, a new account, an identity check before or after the form, or an approved "
                      "password reset. Pass the address of that page. Always use this before asking the user for a code.",
                      {**RUN_JOB, "sign_in_url": TEXT}),
+    "open_sign_in_link": ("Main agent only. When the active employer page requests email confirmation or a magic sign-in, "
+                          "open one verified email link in Chrome. Pass the requesting HTTPS page without query or fragment, "
+                          "never the email link. Check the result visually. Never use for password resets or submission.", {
+        **RUN_JOB, "sign_in_url": TEXT, "purpose": {"type": "string", "enum": LINK_PURPOSES}}),
     "disciplinary_answer": ("Get the saved answer to a form question about being terminated, asked to resign, "
                             "disciplined, or convicted of a felony or misdemeanor, for the job in progress. Quote the form's exact question. A Yes may come with applies_to: "
                             "academic, workplace or both.", {**RUN_JOB, "question": TEXT}),

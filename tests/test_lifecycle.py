@@ -2,10 +2,12 @@
 
 import os
 import signal
+import subprocess
 import tempfile
 import threading
 import unittest
-from applydesk.lifecycle import CHROME, LocalInstance, close_window, focus_window, interface_process, launcher_path, open_window
+from applydesk.lifecycle import (CHROME, LocalInstance, close_window, focus_window, interface_process,
+                                 launcher_path, open_employer_link, open_window)
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -59,6 +61,49 @@ class LifecycleTests(unittest.TestCase):
             with patch('applydesk.lifecycle.os.kill') as kill:
                 close_window(self.root)
         kill.assert_called_once_with(12345, signal.SIGTERM)
+
+
+class EmployerLinkTests(unittest.TestCase):
+    """Only the mock launcher receives these fictional email links. No browser is opened."""
+
+    def setUp(self):
+        """Give the simulated helper a capability marker, matching a current native build."""
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.launcher = Path(root.name) / "ApplyDesk"
+        self.launcher.write_bytes(b"--open-employer-link")
+        self.url = "https://careers.example.test/login?ticket=synthetic%2Btoken"
+        self.enterContext(patch("applydesk.lifecycle.launcher_path", return_value=self.launcher))
+        self.launch = self.enterContext(patch("applydesk.lifecycle.subprocess.run"))
+
+    def test_only_stdin_contains_the_link(self):
+        """A confirmed handoff passes the original signed URL byte for byte."""
+        self.launch.return_value = Mock(returncode=0, stdout=b"opened\n")
+        self.assertIsNone(open_employer_link(self.url))
+        self.launch.assert_called_once_with([str(self.launcher), "--open-employer-link"], input=self.url.encode(),
+                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
+
+    def test_old_launcher_and_invalid_urls_do_not_launch(self):
+        """Older builds open the workspace for an unknown command, so check support before using stdin."""
+        for url in [None, "", "http://example.test", "file:///tmp/local", "https://user@example.test",
+                    "https://[invalid", self.url + "\n", self.url + "\\", self.url + "x" * 4096]:
+            with self.subTest(url=url), self.assertRaisesRegex(RuntimeError, "open the email"):
+                open_employer_link(url)
+        self.launcher.write_bytes(b"--focus-interface")
+        with self.assertRaisesRegex(RuntimeError, "open the email"):
+            open_employer_link(self.url)
+        self.launch.assert_not_called()
+
+    def test_no_retry_or_sensitive_error_after_uncertain_delivery(self):
+        """Only the exact acknowledgment and successful exit confirm Chrome accepted the event."""
+        self.launch.side_effect = [OSError(self.url), subprocess.TimeoutExpired(self.url, 8),
+                                   Mock(returncode=1, stdout=b"opened\n"), Mock(returncode=0, stdout=b""),
+                                   Mock(returncode=0, stdout=self.url.encode())]
+        for attempt in range(1, 6):
+            with self.assertRaisesRegex(RuntimeError, "open the email") as error:
+                open_employer_link(self.url)
+            self.assertNotIn("synthetic", str(error.exception))
+            self.assertEqual(self.launch.call_count, attempt)
 
 
 class StartupTests(unittest.TestCase):

@@ -82,7 +82,8 @@ class AgentTools:
                           "write_cover_letter": self.runs.jobs.write_cover_letter,
                           "reserve_submission": self.runs.jobs.reserve, "record_submission": self.runs.jobs.record_submission,
                           "employer_account": access.account, "record_account_outcome": access.record_account_outcome,
-                          "sign_in_code": access.sign_in_code, "disciplinary_answer": access.discipline}
+                          "sign_in_code": access.sign_in_code, "open_sign_in_link": access.open_sign_in_link,
+                          "disciplinary_answer": access.discipline}
 
     def call(self, session_id, name, data):
         """Check the tool name and exact argument set before running its handler."""

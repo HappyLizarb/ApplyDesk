@@ -1,16 +1,15 @@
-"""A read-only connection to the user's Gmail inbox, made by a Google sign-in and used only to find a sign-in code for the job in progress."""
+"""A read-only connection to the user's Gmail inbox, used only for verification during a job in progress."""
 
-import base64
-import email.errors
 import hmac
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from email.utils import parseaddr
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from . import google_login
 from .agent_contract import object_fields
+from .mail_verification import MALFORMED, LinkUnavailable, bounded_text, decode_message, message_sender, newest_link
 from .sign_in_mail import find_codes, for_employer, message_text, other_purpose, sender_domain, sent_by
 from .storage import now
 
@@ -18,12 +17,11 @@ SECRET = "google-mailbox"  # The name, in the secret store, of the token that re
 LOOKUP_TIME = 30  # Seconds after which a lookup starts no new step, so the agent's call ends before its own time limit.
 SIGN_IN_TIME = 600  # Seconds a sign-in window has to come back from Google.
 EARLY = 60  # Seconds before a reading token runs out at which it is replaced.
-CODE_LIFETIME = timedelta(minutes=10)
+MAIL_LIFETIME = timedelta(minutes=10)
 NEWEST = 20  # Messages checked, newest first.
 MAX_MESSAGE = 200_000  # Bytes searched of one message.
 ARRIVAL = {"format": "metadata", "metadataHeaders": "From", "fields": "internalDate,payload/headers"}  # Asks for none of a message's text.
 WHOLE = {"format": "raw", "fields": "raw"}
-MALFORMED = (LookupError, ValueError, AttributeError, TypeError, RecursionError, email.errors.MessageError)  # From parsing.
 TOO_SLOW = "The mail server is too slow. Try again later, or ask the user for the code."
 NOT_OPENED = "The mail server did not open the user's inbox. Ask the user for the code."
 UNFINISHED = "Google did not complete the sign-in. Close this window and click Connect again."
@@ -37,7 +35,7 @@ class _Refused(Exception):
 
 
 class Mailbox:
-    """One Gmail inbox, read with Google's permission to read only; its messages never leave this module."""
+    """One Gmail inbox, read with Google's permission to read only; messages are parsed only on this Mac."""
 
     def __init__(self, workspace, http=None):
         self.w = workspace
@@ -121,11 +119,11 @@ class Mailbox:
                 "grant_type": "authorization_code", "redirect_uri": pending["redirect_uri"]}
         status, reply = self.http(google_login.TOKEN, form=form)
         token, access = reply.get("refresh_token"), reply.get("access_token")
-        if status != 200 or not _text(token) or not _text(access):
+        if status != 200 or not bounded_text(token) or not bounded_text(access):
             return UNFINISHED
         status, reply = self.http(google_login.GMAIL + "/profile?fields=emailAddress", bearer=access)
         address = reply.get("emailAddress")
-        if status != 200 or not _text(address, 500):
+        if status != 200 or not bounded_text(address, 500):
             return ("Google did not let ApplyDesk read this mailbox. Check that the Gmail API is enabled for your OAuth "
                     "client, then close this window and click Connect again.")
         with self.lock:
@@ -164,7 +162,47 @@ class Mailbox:
             pass
 
     def sign_in_code(self, company, site, since):
-        """The newest sign-in code this employer's site sent after the given time, or a reason to ask the user."""
+        """Keep code extraction independent of the stricter checks for opening links."""
+        unplaced = False
+        with self._recent_mail(site, since) as messages:
+            for received, sender, content, _ in messages:
+                try:
+                    parsed = message_text(content)
+                except MALFORMED:
+                    continue
+                if not parsed:
+                    continue
+                subject, body = parsed
+                text = f"{subject}\n{body}"
+                if not (codes := find_codes(text, company)):
+                    continue
+                if not for_employer(sender, subject, body, company, site):
+                    unplaced = True
+                    continue
+                if refusal := other_purpose(text, company):
+                    raise ValueError(f"The newest code from this site {refusal}. Ask the user to handle it.")
+                if len(codes) != 1:
+                    raise ValueError("The newest email does not show one clear code. Ask the user for it.")
+                return {"code": codes[0], "sender": sender_domain(sender), "received_at": received.isoformat()}
+            if unplaced:
+                raise ValueError("This site emailed a code, but not clearly for this employer's careers sign-in. Ask the user for it.")
+            raise ValueError("No sign-in code from this site has arrived in the last 10 minutes. Wait 20 seconds and try "
+                             "again, at most three times. Then ask the user.")
+
+    def sign_in_link(self, company, origin, since, purpose):
+        """Keep the destination inside ApplyDesk and never ask the agent for an email URL."""
+        try:
+            with self._recent_mail(urlsplit(origin).hostname, since) as messages:
+                recipients = {self.status()["address"].casefold(), self.w.profile()["identity"]["email"].casefold()}
+                return newest_link(messages, company, origin, purpose, recipients)
+        except LinkUnavailable:
+            raise
+        except ValueError:
+            raise ValueError("Check the Gmail connection in Profile or ask the user to open the email.") from None
+
+    @contextmanager
+    def _recent_mail(self, site, since):
+        """Do not release a lookup result if the user changed mailboxes during a Gmail request."""
         with self.lock:
             record = self._record()
             if not record:
@@ -173,15 +211,16 @@ class Mailbox:
             if not token:
                 self.expired = True  # The saved sign-in is gone, as when the secret file was restored from before it.
                 raise ValueError(EXPIRED)
-            renewals = self.renewals
+            renewals, generation = self.renewals, self.changes
         refused = False
         try:
-            found = self._newest_code(token, company, site, since)
+            oldest = max(since, datetime.now(timezone.utc) - MAIL_LIFETIME)
+            yield self._messages(token, oldest, site, time.monotonic() + LOOKUP_TIME)
         except _Refused:
             refused = True
         finally:
             with self.lock:
-                changed = self._record() != record
+                changed = self.changes != generation or self._record() != record
                 if changed:
                     self.access = None  # A lookup that outlives a disconnect leaves no token behind.
                 elif refused or self.renewals != renewals:
@@ -190,28 +229,6 @@ class Mailbox:
             raise ValueError("The user changed the email connection. Ask them for the code.")
         if refused:
             raise ValueError(EXPIRED)
-        return found
-
-    def _newest_code(self, token, company, site, since):
-        """Only release a single, unambiguous verification code from this employer."""
-        oldest, deadline = max(since, datetime.now(timezone.utc) - CODE_LIFETIME), time.monotonic() + LOOKUP_TIME
-        unplaced = False
-        for received, sender, subject, body in self._messages(token, oldest, site, deadline):
-            text = f"{subject}\n{body}"
-            if not (codes := find_codes(text, company)):
-                continue
-            if not for_employer(sender, subject, body, company, site):
-                unplaced = True
-                continue
-            if refusal := other_purpose(text, company):
-                raise ValueError(f"The newest code from this site {refusal}. Ask the user to handle it.")
-            if len(codes) != 1:
-                raise ValueError("The newest email does not show one clear code. Ask the user for it.")
-            return {"code": codes[0], "sender": sender_domain(sender), "received_at": received.isoformat()}
-        if unplaced:
-            raise ValueError("This site emailed a code, but not clearly for this employer's careers sign-in. Ask the user for it.")
-        raise ValueError("No sign-in code from this site has arrived in the last 10 minutes. Wait 20 seconds and try "
-                         "again, at most three times. Then ask the user.")
 
     def _messages(self, saved, oldest, site, deadline):
         """This site's recent messages, newest first; of other senders' messages only the arrival time and sender are asked for."""
@@ -221,27 +238,16 @@ class Mailbox:
         listed = self._read(reading, deadline, "/messages", search).get("messages")
         for item in listed if isinstance(listed, list) else []:
             name = item.get("id") if isinstance(item, dict) else None
-            if not _text(name, 100):
+            if not bounded_text(name, 100):
                 continue
             path = "/messages/" + quote(name, safe="")
             details = self._read(reading, deadline, path, ARRIVAL)
-            try:
-                received = datetime.fromtimestamp(int(details["internalDate"]) / 1000, timezone.utc)  # Google's own time, which a sender cannot set.
-                headers = details["payload"]["headers"]
-                sender = parseaddr(next((header["value"] for header in headers if header["name"].lower() == "from"), ""))[1]
-            except (*MALFORMED, ArithmeticError, OSError):
-                continue
-            if received < oldest or not sent_by(sender, site):
+            envelope = message_sender(details)
+            if not envelope or envelope[0] < oldest or not sent_by(envelope[1], site):
                 continue
             raw = self._read(reading, deadline, path, WHOLE).get("raw")
-            try:
-                prefix = raw[:((MAX_MESSAGE + 2) // 3) * 4]  # Four base64 characters carry three bytes.
-                decoded = base64.urlsafe_b64decode(prefix + "=" * (-len(prefix) % 4))
-                content = message_text(decoded[:MAX_MESSAGE])
-            except MALFORMED:  # One bad message cannot block the others.
-                continue
-            if content:
-                yield received, sender, *content
+            if decoded := decode_message(raw, MAX_MESSAGE):
+                yield *envelope, *decoded
 
     def _reading_token(self, saved, deadline):
         """A short-lived token for reading, kept until shortly before it runs out and then made again with the saved one."""
@@ -256,9 +262,9 @@ class Mailbox:
         token, lifetime = reply.get("access_token"), reply.get("expires_in")
         # A refusal that names its reason is Google's final word on this sign-in or its client: expired, revoked, the client
         # deleted or disabled, an administrator's rule. A busy or failing server answers with another status.
-        if status in (400, 401) and _text(reply.get("error"), 200):
+        if status in (400, 401) and bounded_text(reply.get("error"), 200):
             raise _Refused
-        if status != 200 or not _text(token):
+        if status != 200 or not bounded_text(token):
             raise ValueError(NOT_OPENED)
         self.access = (saved, token, time.time() + (min(lifetime, 3600) if type(lifetime) is int else 0) - EARLY)
         self.renewals += 1
@@ -291,8 +297,3 @@ class Mailbox:
             raise ValueError(TOO_SLOW) from None
         except OSError:
             raise ValueError("The mail server could not be reached. Try again later, or ask the user for the code.") from None
-
-
-def _text(value, limit=4096):
-    """Whether Google sent this field as text of a believable length."""
-    return isinstance(value, str) and 0 < len(value) <= limit

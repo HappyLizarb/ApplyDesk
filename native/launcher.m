@@ -2,8 +2,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <unistd.h>
 
-// Chrome's private profile lock identifies this workspace, not the user's browser.
-static NSRunningApplication *interfaceApplication(NSString *profile) {
+// Each Chrome data directory has a separate lock naming the process that owns it.
+static NSRunningApplication *chromeApplication(NSString *profile) {
     NSString *lock = [profile stringByAppendingPathComponent:@"SingletonLock"];
     NSString *target = [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:lock error:nil];
     NSInteger pid = [[target.lastPathComponent componentsSeparatedByString:@"-"] lastObject].integerValue;
@@ -14,7 +14,7 @@ static NSRunningApplication *interfaceApplication(NSString *profile) {
 
 // Window metadata works without screenshot or Accessibility permissions.
 static int focusInterface(NSString *profile) {
-    NSRunningApplication *application = interfaceApplication(profile);
+    NSRunningApplication *application = chromeApplication(profile);
     if (!application || application.terminated) return 1;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
     if (!windows) return 2;
@@ -26,6 +26,38 @@ static int focusInterface(NSString *profile) {
         return [application activateWithOptions:NSApplicationActivateAllWindows] ? 0 : 2;
     }
     return 1;
+}
+
+// Check which Chrome macOS would use before handing it a link from a private email.
+static int openEmployerLink(void) {
+    NSData *input = NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+    if (!input.length || input.length > 4096) return 1;
+    NSString *address = [[NSString alloc] initWithData:input encoding:NSASCIIStringEncoding];
+    NSURL *url = address ? [NSURL URLWithString:address encodingInvalidCharacters:NO] : nil;
+    if (![url.scheme.lowercaseString isEqualToString:@"https"] || !url.host.length || url.user || url.password) return 1;
+
+    NSString *profile = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Google/Chrome"];
+    NSRunningApplication *chrome = chromeApplication(profile);
+    if (chrome.terminated || ![chrome.bundleURL.path isEqualToString:@"/Applications/Google Chrome.app"]) return 1;
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+    config.allowsRunningApplicationSubstitution = NO;
+    config.addsToRecentItems = NO;
+    config.promptsUserIfNeeded = NO;
+    config.activates = NO;
+    [workspace openApplicationAtURL:chrome.bundleURL configuration:config
+                  completionHandler:^(NSRunningApplication *selected, NSError *failure) {
+        if (failure || chrome.terminated || selected.processIdentifier != chrome.processIdentifier) exit(1);
+        config.activates = YES;
+        [workspace openURLs:@[url] withApplicationAtURL:chrome.bundleURL configuration:config
+          completionHandler:^(NSRunningApplication *receiver, NSError *error) {
+            if (error || receiver.processIdentifier != chrome.processIdentifier) exit(1);
+            puts("opened");
+            exit(0);
+        }];
+    }];
+    // The parent process enforces an eight-second timeout for both callbacks.
+    dispatch_main();
 }
 
 @interface ApplyDeskLauncher : NSObject <NSApplicationDelegate>
@@ -110,6 +142,8 @@ static int focusInterface(NSString *profile) {
 // AppKit supplies Finder lifecycle events and visible error dialogs.
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        if (argc == 2 && strcmp(argv[1], "--open-employer-link") == 0)
+            return openEmployerLink();
         if (argc == 3 && strcmp(argv[1], "--focus-interface") == 0)
             return focusInterface([NSString stringWithUTF8String:argv[2]]);
         NSApplication *application = NSApplication.sharedApplication;

@@ -1,5 +1,9 @@
 # Applicant facts
 
+For **highest level of education**, use the highest level listed in Profile → Education,
+including degrees in progress, regardless of graduation date. Only count completed degrees
+when the question explicitly asks what was completed, earned or awarded.
+
 ## Recording facts
 
 Facts you save with `record_facts` are stored right away, without further review, and change

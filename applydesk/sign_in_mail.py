@@ -39,8 +39,8 @@ NOTE_AFTER = re.compile(r"\([^()]*\)[\s.]*$")  # As in "482913 (expires in 10 mi
 USE_CODE = re.compile(r"\b(?:use|enter|type|copy|paste) (?:it|(?:this|the|your) (?:\w+ ){0,3}(?:pass)?code)\b", re.I)
 
 
-def message_text(content):
-    """The subject and readable text of one message, one paragraph per line; None for mail its server marked as forged."""
+def message_parts(content):
+    """Decode the subject and inline mail alternatives, skipping attachments and forwarded messages."""
     # The compatibility parser handles malformed headers without expensive normalization.
     message = email.message_from_bytes(content, policy=email.policy.compat32)
     # Some servers write one header per check. A header that the sender added can only hide the sender's own mail.
@@ -48,19 +48,34 @@ def message_text(content):
         return None
     subject = str(email.header.make_header(email.header.decode_header(str(message["subject"] or "")[:1000])))
     parts = {}
-    for part in message.walk():
+    remaining = [message]
+    while remaining:
+        part = remaining.pop()
         kind = part.get_content_type()
-        if kind in {"text/plain", "text/html"} and part.get_content_disposition() != "attachment" and kind not in parts:
+        if part.get_content_disposition() == "attachment":
+            continue
+        if kind.startswith("multipart/") and part.is_multipart():
+            remaining.extend(reversed(part.get_payload()))
+        elif kind in {"text/plain", "text/html"} and kind not in parts:
             try:
                 parts[kind] = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
             except (LookupError, UnicodeError, ValueError, AttributeError):
                 continue
+    return " ".join(subject.split()), parts
+
+
+def message_text(content):
+    """Return the subject and readable text, preferring plain text when it contains a code."""
+    decoded = message_parts(content)
+    if not decoded:
+        return None
+    subject, parts = decoded
     text = _paragraphs(parts.get("text/plain", ""))
     if "text/html" in parts and not find_codes(text):  # The plain version can be empty or only a notice.
-        page = _PageText()
+        page = PageText()
         page.feed(parts["text/html"])
         text = _paragraphs("".join(page.text))
-    return " ".join(subject.split()), text
+    return subject, text
 
 
 def _paragraphs(text):
@@ -69,7 +84,7 @@ def _paragraphs(text):
     return "\n".join(filter(None, (" ".join(part.split()) for part in re.split(r"\n[^\S\n]*\n", text))))[:MAX_TEXT]
 
 
-class _PageText(HTMLParser):
+class PageText(HTMLParser):
     """The text of an HTML message without its styles, scripts and title."""
 
     def __init__(self):

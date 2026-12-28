@@ -83,12 +83,12 @@ employer and requisition before continuing the same draft. Never open a second a
    If the user must finish verification later, report `unknown` before recording `needs_input`.
 5. **Ask before recovery.** For an explicitly rejected login, ask in chat whether to request a
    password reset for this employer and job. Wait for approval before opening recovery or
-   requesting an email. A timeout is not a rejection. If approval is declined or absent, keep
-   the tab open and record `needs_input`. Never skip a job because of a login problem.
-6. **Approved reset.** Enter an emailed reset code with `sign_in_code`; have the user open a reset
-   link, which you cannot read. On the matching
-   reset form, call `employer_account` with `reset_password` and use the new password there.
-   Report the result as in step 4. ApplyDesk keeps the prior password until a confirmed reset.
+   requesting an email. A timeout is not a rejection. If approval is declined or absent,
+   record `needs_input` and close the tab. Never skip a job because of a login problem.
+6. **Approved reset.** Enter an emailed reset code with `sign_in_code`. Only the user may open a
+   reset link. On the matching reset form, call `employer_account` with `reset_password` and
+   use the new password there. Report the result as in step 4. ApplyDesk keeps the prior
+   password until a confirmed reset.
    For `pending_reset`, stop and ask the user to check the result and save the working password
    in ApplyDesk's Accounts before any further attempt.
 
@@ -97,16 +97,29 @@ or reset links. Pass the displayed password limit as `max_length`, otherwise `nu
 returned password, only in the named site's password fields. Never put credentials or codes in
 chat, questions or tracker notes. For a missing password, a blocked password field or an uncertain
 site, ask the user to sign in on that page or correct the account in ApplyDesk. If blocked,
-record `needs_input` and leave the tab open.
+record `needs_input` and close the tab.
 
-**Emailed codes are yours to enter.** Whenever a page asks for a code it emailed the user, call
-`sign_in_code` with that page's address and type the code it returns. This holds for signing in, a
-new account, an identity check before the form opens or after Submit, and a password reset the
-user approved. Never ask the user for a code first. If no code arrives, wait 20 seconds between
-checks, at most three attempts; use the page's own resend control once if it has one. Ask the user
-only when `sign_in_code` still has none or says no mailbox is connected, or when the code goes to
-a phone. A CAPTCHA or other human check is not a code and stays with the user (topic `workflow`).
-Never open the mailbox yourself (topic `workflow`, Email).
+## Email verification
+
+Use the visible prompt for the job in progress. Pass `run_id`, `job_id` and the current HTTPS
+page as `sign_in_url`, omitting query strings, fragments and tokens. Never open the mailbox.
+
+- **Code field.** Call `sign_in_code` first and type the returned code into that field. This
+  covers sign-in, registration, identity checks before or after Submit and approved resets.
+- **Emailed button or link.** Only the main agent calls `open_sign_in_link`. Set `purpose` to
+  `confirm_email` when asked to verify an email or account, or `sign_in` for a magic sign-in link.
+  Never use it for password recovery, account changes, consent, signatures or submission.
+  Leave the original tab open. ApplyDesk checks the sender and employer and opens one matching
+  link on the exact HTTPS site of the listing or a previously confirmed employer login.
+  A status of `opened` means Chrome received the link. Take a fresh screenshot and verify the
+  result, applicant, employer and requisition before continuing the same draft. If Chrome used
+  the wrong profile or the result is unclear, stop and ask the user. Never reopen a link.
+
+Retry only when the email has yet to arrive. Wait 20 seconds between checks, make at most
+three attempts total and use the page's resend control at most once. If mail is still missing,
+the mailbox is unavailable or verification is refused, ask the user to complete the step on
+the site. Leave phone codes and CAPTCHAs to the user (topic `workflow`). After Submit, follow
+`submission`.
 
 ## When the profile changes
 

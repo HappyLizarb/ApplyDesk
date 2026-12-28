@@ -23,6 +23,11 @@ class AnswerRulesTests(HubFixture):
         self.assertEqual(self.call("read_job", {"job_id": self.jobs[0]})["open_questions"], [question])
         self.assertEqual(self.call("workspace_overview")["open_run"]["remaining_count"], run["limit"])
 
+    def test_highest_education_includes_higher_degrees_in_progress(self):
+        """An upcoming graduation counts toward the level, without claiming a degree was earned."""
+        self.assertIn("highest level listed in Profile → Education, including degrees in progress, "
+                      "regardless of graduation date", self.rules)
+
     def test_gpa_ranges_use_the_requested_degree_and_scale(self):
         """Each degree keeps its own GPA even when the school is shared."""
         profile = self.w.profile()

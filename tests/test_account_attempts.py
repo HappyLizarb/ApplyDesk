@@ -156,7 +156,7 @@ class PortalAccountTests(HubFixture):
         """A declined or unanswered recovery question leaves the original account and application intact."""
         forms = " ".join(self.call("application_rules", {"topic": "forms"})["rules"].split())
         self.assertIn("Wait for approval before opening recovery or requesting an email", forms)
-        self.assertIn("If approval is declined or absent, keep the tab open and record `needs_input`", forms)
+        self.assertIn("If approval is declined or absent, record `needs_input` and close the tab", forms)
         self.save_existing()
         self.request()
         self.report("sign_in", "rejected")
