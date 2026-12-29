@@ -21,6 +21,13 @@ function stubOpen() {
   window.open=(...details)=>{window.opened.push(details);return window.blockPopups?null:{};};
 }
 
+// Runs in the page before its scripts: the page looks at the workspace every 3.5 seconds, and here every 0.1, so a
+// step that waits for the page to notice a change by itself does not wait out that timer.
+function quickPoll() {
+  const every=window.setInterval;
+  window.setInterval=(run,wait,...rest)=>every(run,wait===3500?100:wait,...rest);
+}
+
 // The page's own next look at the workspace, without waiting for its timer.
 async function refresh(page) {
   await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
@@ -334,7 +341,7 @@ async function layoutChecks(page) {
 }
 
 browserTest('Referrals, minimum salary, Google sign-in for email and writing style',{fixture,route,viewport:{width:1440,height:950}},async page=>{
-  await page.addInitScript(stubOpen);
+  await page.addInitScript(stubOpen);await page.addInitScript(quickPoll);
   await referralChecks(page);await connectChecks(page);await setupChecks(page);await reconnectChecks(page);await retryChecks(page);
   await writingChecks(page);await lateAnswerChecks(page);
   assert.equal(await page.locator('[name="skills"]').inputValue(),'Unsaved skill');

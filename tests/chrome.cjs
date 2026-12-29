@@ -350,7 +350,7 @@ class Page {
     const fired=this.expect(done=>this.loads.push(done),'the page to load');
     fired.catch(()=>{});
     if(await begin()!==false)await fired;
-    else this.loads.length=0;
+    else for(const done of this.loads.splice(0))done();  // Nothing will load: end the wait, so that its timer is not left running.
     // The page asks for its data right after loading; it has settled once nothing has been asked for a moment.
     for(let quiet=0,end=Date.now()+this.timeout;quiet<3&&Date.now()<end;quiet=this.pending?0:quiet+1)await pause(25);
   }
@@ -415,7 +415,11 @@ class Browser {
   async close() {
     const gone=new Promise(resolve=>this.process.once('exit',resolve));
     await this.connection.send('Browser.close').catch(()=>this.process.kill());
-    await Promise.race([gone,pause(5000).then(()=>this.process.kill('SIGKILL'))]);
+    const timer=setTimeout(()=>this.process.kill('SIGKILL'),5000);
+    await gone;
+    // A timer left running, or the pipe that Chrome's helper processes still hold, would keep the test's own process alive.
+    clearTimeout(timer);
+    this.process.stderr.destroy();
     fs.rmSync(this.folder,{recursive:true,force:true,maxRetries:5});
   }
 }
