@@ -120,7 +120,7 @@ class UploadStagingTests(unittest.TestCase):
         self.assertEqual([path.name for path in self.data.iterdir()], [])
 
     def test_a_file_name_is_made_safe_as_one_path_component(self):
-        kept = ("Jane Example — Resume.PDF", "Resume:Example.pdf", "my.resume.v2.pdf", "Résumé <final>.pdf", "Resume")
+        kept = ("Jane Example — Resume.PDF", "my.resume.v2.pdf", "Résumé <final>.pdf", "Resume")
         changed = {"folder/Resume.pdf": "folder-Resume.pdf", "..\\Resume.pdf": "-Resume.pdf", ".hidden.pdf": "hidden.pdf",
                    "..pdf": "Document.pdf", " .pdf": "Document.pdf", "Res\x00ume.pdf": "Resume.pdf", "": "Document", "..": "Document",
                    # An accent typed as its own character joins its letter, so the path has one spelling for the upload hook.
@@ -152,6 +152,25 @@ class JobUploadTests(HubFixture):
     def saved_run(self, run):
         """The run record as the upload hook reads it from the database."""
         return self.w.store.get("application_run", run["id"])
+
+    def test_only_staged_copies_replace_colons_and_refresh_reports_the_same_names(self):
+        """A site's upload filename can differ from the saved file name without changing the PDF."""
+        job = self.jobs[0]
+        letter = saved_letter(self.w.docs, job)
+        self.w.store.job(job, cover_id=letter["id"], cover_state="generated")
+        files = {"resume": (self.resume, "Resume:2e.pdf", "Resume-2e.pdf"),
+                 "cover_letter": (letter, "Jane:Smith Cover Letter.pdf", "Jane-Smith Cover Letter.pdf")}
+        for record, original, _ in files.values():
+            self.w.docs._save({**record, "filename": original})
+        run = self.start()
+        brief = self.begin(run, job)
+        updated = self.call("refresh_job", {"run_id": run["id"], "job_id": job})
+        for kind, (record, original, expected) in files.items():
+            path = Path(brief[kind]["path"])
+            self.assertEqual((path.name, brief[kind]["filename"], updated[kind]["filename"]), (expected,) * 3)
+            self.assertEqual(updated[kind]["path"], str(path))
+            self.assertEqual(self.w.docs.get(record["id"])["filename"], original)
+            self.assertEqual(path.read_bytes(), self.w.docs.asset(record["pdf_path"]).read_bytes())
 
     def test_staged_files_are_in_the_saved_run_before_the_reply_and_gone_when_the_job_ends(self):
         self.link_transcripts("first", "second", "third")

@@ -6,19 +6,19 @@ sandbox_mode = "read-only"
 shell_tool = false
 hooks = true
 computer_use = true
-browser_use = false
-browser_use_external = false
+browser_use = true
+browser_use_external = true
 browser_use_full_cdp_access = false
 in_app_browser = false
 
-# Keep native Computer Use available without the browser control plugins.
+# Use the existing Chrome profile through the guarded Computer Use client.
 [plugins."browser@openai-bundled"]
 enabled = false
 
 [plugins."chrome@openai-bundled"]
-enabled = false
+enabled = true
 
-# The shared Computer Use tool also exposes browser APIs. Accept only its native actions.
+# Only literal, screenshot-checked Chrome actions and ApplyDesk tools pass the hook.
 [[hooks.PreToolUse]]
 matcher = "^mcp__"
 

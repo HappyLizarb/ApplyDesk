@@ -1,5 +1,7 @@
 """Manage simultaneous drafts and their outcomes, with at most one pending Submit click per run."""
 
+from pathlib import Path
+
 from .agent_contract import string
 from .applicant_answers import job_profile
 from .application_history import filled_jobs, previous_applications
@@ -152,7 +154,7 @@ class HubJobs:
             self.runs.save(run)
             if earlier:  # Last, because nothing may still name the letter that this one replaced.
                 DocumentDeletion(self.w).discard_replaced(earlier["id"])
-            return {"document_id": record["id"], "filename": filename, "path": path, "sha256": record["sha256"]}
+            return {"document_id": record["id"], "filename": Path(path).name, "path": path, "sha256": record["sha256"]}
 
     def reserve(self, session_id, data):
         """Reserve this listing's one submission within the run's count, right before clicking Submit."""

@@ -27,7 +27,11 @@ class AgentConfigTests(AgentServerFixture):
         codex = tomllib.loads((AGENT / ".codex/config.toml").read_text())
         self.assertFalse(codex["features"]["shell_tool"])
         self.assertTrue(codex["features"]["computer_use"])
-        for feature in ("browser_use", "browser_use_external", "browser_use_full_cdp_access", "in_app_browser"):
+        for feature in ("browser_use", "browser_use_external"):
+            self.assertTrue(codex["features"][feature])
+        self.assertTrue(codex["plugins"]["chrome@openai-bundled"]["enabled"])
+        self.assertFalse(codex["plugins"]["browser@openai-bundled"]["enabled"])
+        for feature in ("browser_use_full_cdp_access", "in_app_browser"):
             self.assertFalse(codex["features"][feature])
         self.assertEqual(set(codex["mcp_servers"]["applydesk"]["env_vars"]), {"APPLYDESK_PYTHON", "APPLYDESK_DATA_DIR"})
         yield "codex", codex["mcp_servers"]["applydesk"]

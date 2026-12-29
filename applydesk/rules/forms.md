@@ -6,7 +6,9 @@ question about it from confirmed facts, or ask the user.
 
 A sub-agent fills its one form by these rules too. It stops before the final review and the
 control that sends the application, which belong to the main agent, and reports back instead of
-asking the user (topic `workflow`, Sub-agents).
+asking the user (topic `workflow`, Sub-agents). In Codex the main agent handles all job tools
+and any step involving credentials, verification or a change of profile. Hand off the exact
+assigned tab for those steps and wait for the main agent's instructions.
 
 ## How to work
 
@@ -29,15 +31,19 @@ asking the user (topic `workflow`, Sub-agents).
   requires one: you write it and do not ask the user for it (topic `facts`), and an optional
   cover-letter field stays empty. Never attach a file in place of another kind, a preview, or
   anything else.
-  1. Click the visible upload control. In Codex use only the native file picker. Verify the
-     picker is open, use Go to Folder (Command-Shift-G) and enter the exact staged path for
-     this job there. Never browse other files or type a path into a web page. If you cannot
-     see or operate the picker, ask the user to attach the file. Never inspect page elements.
-     Claude Code follows its own upload skill instead.
-  2. Verify the selected file before clicking Open. Attach one file at a time.
-  3. Check the file name in a screenshot. The resume must match the staged PDF name, a transcript is
-     `Transcript.pdf`, and a cover letter ends in `Cover Letter.pdf`. Then
-     correct any resume autofill against the profile.
+  1. Locate the correct upload control in the screenshot. Attach one file at a time. Never
+     browse other files or type a path into a web page. Keep the same browser route throughout.
+     - **Codex Chrome extension.** Follow the guarded file chooser call in `AGENTS.md`.
+       Wait for the chooser event while clicking the visible control by coordinates in the
+       assigned tab. Use only the exact path staged for this job. The guard checks the path
+       and file contents. If the chooser fails or the guard refuses the file, stop the upload.
+     - **Codex native fallback.** Click the control, verify the native file picker is open,
+       use Go to Folder (Command-Shift-G) and enter the exact staged path there. Verify
+       the selected file before clicking Open.
+     - **Claude Code.** Follow its own upload skill.
+  2. Check the file name in a fresh screenshot. The resume must match the staged PDF name,
+     a transcript is `Transcript.pdf`, and a cover letter ends in `Cover Letter.pdf`.
+     Correct any resume autofill against the profile.
 - If a required file is missing or an upload fails, finish the other fields and ask the user
   to attach the requested document. Record `needs_input` until the attachment is visible. Do not
   ask for a required cover letter: write it (topic `facts`). Leave unmatched optional fields blank.

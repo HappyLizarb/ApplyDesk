@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from agent.staged_upload import staged as staged_upload
 from applydesk.upload_staging import staging_root
 from hub_fixture import HubFixture
 
@@ -35,6 +36,15 @@ class BrowserGuardTests(HubFixture):
         """The exit code for an upload of these paths to one file field."""
         return self.check("file_upload", {"paths": list(paths), "ref": "ref_1", "tabId": 1, **more}, cwd)
 
+    def codex_upload(self, job, paths, screenshot_job):
+        """Exercise the installed-style hook with a chooser and the tab checked after attaching."""
+        code = f"await pick_j{job}.setFiles({json.dumps(paths)}); await j{screenshot_job}.getScreenshot()"
+        event = {"tool_name": "mcp__cua_repl__js", "tool_input": {"code": code}}
+        result = subprocess.run([sys.executable, "-I", ".codex/vision_guard.py"], cwd=AGENT.parent,
+                                input=json.dumps(event), text=True, capture_output=True, timeout=5,
+                                env={**os.environ, "APPLYDESK_DATA_DIR": str(self.w.root)})
+        return result.returncode
+
     def link_transcript(self):
         """Two schools share a name; only the first has a transcript."""
         self.document("transcript", "transcript")
@@ -50,6 +60,34 @@ class BrowserGuardTests(HubFixture):
                       QUERIES[0] + " ", QUERIES[0] + " and all other fields", "cover letter", "", None, [QUERIES[0]]):
             self.assertEqual(self.check("find", {"query": query, "tabId": 1}), 2, query)
         self.assertEqual(self.check("find", {"tabId": 1}), 2)
+
+    def test_job_scoped_uploads_cannot_use_another_active_jobs_identical_resume(self):
+        """Codex must supply the job that owns this copy even when both applications use the same resume."""
+        first = self.jobs[0]
+        second = self.save(2, company="Another Co", url="https://other.example.test/jobs/2")["job_id"]
+        run = self.start()
+        left, right = (self.begin(run, job)["resume"]["path"] for job in (first, second))
+        self.assertNotEqual(left, right)
+        self.assertEqual(Path(left).read_bytes(), Path(right).read_bytes())
+        self.assertEqual(self.codex_upload(first, [left], first), 0)
+        self.assertEqual(self.codex_upload(first, [right], first), 2)
+        self.assertEqual(self.codex_upload(first, [left], second), 2)
+        self.assertEqual(self.codex_upload(first, [left, right], first), 2)
+        with patch.dict(os.environ, {"APPLYDESK_DATA_DIR": str(self.w.root)}):
+            self.assertTrue(staged_upload(left, first))
+            self.assertTrue(staged_upload(right, second))
+            self.assertFalse(staged_upload(right, first))
+            for other in (second, None, "", False, [], "unknown"):
+                self.assertFalse(staged_upload(left, other), other)
+            self.finish(run, first, "needs_input", "Which office do you prefer?")
+            self.assertEqual(self.codex_upload(first, [left], first), 2)
+            self.assertFalse(staged_upload(left, first))
+            self.assertTrue(staged_upload(right, second))
+            self.assertEqual(self.codex_upload(second, [right], second), 0)
+            Path(right).chmod(0o600)
+            Path(right).write_bytes(b"altered resume")
+            self.assertFalse(staged_upload(right, second))
+            self.assertEqual(self.codex_upload(second, [right], second), 2)
 
     def test_files_staged_for_the_job_in_progress_can_be_uploaded_until_it_ends(self):
         """A shared school name grants nothing: the one transcript is staged for the school it is linked to."""
