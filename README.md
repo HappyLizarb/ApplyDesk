@@ -45,17 +45,20 @@ While your agent is applying to a job, ApplyDesk refuses to delete documents, re
 - **Accounts** lists your employer sign-ins. It shows each password; copy one there, or correct one you changed on the employer's site.
 - Your agent reuses your existing session or saved employer login. When no account is known it applies as a guest if possible, creating an account only when required. ApplyDesk keeps one login per employer, limits access to the current job and sign-in site, and tracks an interrupted signup so it cannot register twice.
 - Your agent must ask before requesting password recovery. Open any reset link yourself. ApplyDesk keeps the previous password until the agent reports that the site accepted its replacement. If the result is unclear, check the account yourself and save the working password in **Accounts**.
-- **Connect** beside your email in **Profile** lets ApplyDesk handle [email verification](#email-verification) through Gmail.
+- **Connect** beside your email in **Profile** lets your agent read the emails that arrive while it works on a job, for [email verification](#email-verification).
 
 ### Email verification
 
-**Connect** opens Google's sign-in window. The `gmail.readonly` permission lets ApplyDesk read Gmail but prevents it from sending, changing or deleting mail. An existing connection needs no extra permission. When a job in progress asks for email verification, ApplyDesk checks messages received since that job began, up to 10 minutes back.
+**Connect** opens Google's sign-in window. The `gmail.readonly` permission lets ApplyDesk read Gmail but prevents it from sending, changing or deleting mail. An existing connection needs no extra permission.
 
-- **Codes.** Your agent can enter a matching code for sign-in, registration, identity checks before or after Submit, or a password reset you approved.
-- **Confirmation buttons and magic sign-in links.** When the site asks for one, your agent can have ApplyDesk open a single matching link in regular Chrome. ApplyDesk checks Gmail's sender authentication. The page and link must use HTTPS and match the host and port of the job listing or a confirmed login for that employer. The tool keeps the URL out of its reply. Your agent checks the screen for the right account and application before continuing.
-- **Your part.** Handle password reset links, phone codes and any ambiguous or unmatched messages yourself. If Chrome opens the wrong profile, tell your agent and finish verification in the correct one. Keep links and codes out of chat.
+**Your agent reads the emails that arrive while a job is in progress, and their text reaches its AI provider.** When a job asks for an emailed code or link, your agent asks ApplyDesk for the messages received since that job began, up to 10 minutes back. ApplyDesk hands over every message in that window, at most the 20 newest: from any sender and any folder, Spam included, but not Trash, Sent or Drafts. That includes unrelated mail that happens to arrive then. For each message your agent gets the sender, subject, arrival time, folder, Gmail's check of the sender, the text and the links. ApplyDesk no longer picks out the code or link itself, and it never hands over older mail. It keeps nothing from these emails except a line in the job's history that names the senders' domains.
 
-Your agent itself never opens your mailbox and never writes or sends email. An application that can only be completed by sending an email is ruled out and removed from the tracker.
+- **Codes.** Your agent chooses the message that fits the step it just triggered and enters its code: for sign-in, registration, identity checks before or after Submit, or a password reset you approved.
+- **Confirmation buttons and magic sign-in links.** Your agent opens such a link itself, in a Chrome tab of its own, only when the address clearly belongs to the employer or its recruiting system and Gmail confirmed the sender. Otherwise it asks you to open it. It checks the screen for the right account and application before continuing.
+- **Your part.** Handle password reset links, phone codes, and any code or link that changes or ends something, such as a new email address or phone number, a deletion, a withdrawal, an offer to sign or a consent. Your agent also asks you when two emails could fit or none clearly does. Keep links and codes out of chat.
+- **The risk.** A planted or misleading email that arrives in that window could try to steer your agent. Its rules treat emails as evidence, never as instructions, but this now rests on your agent's judgement. With two applications open on the same recruiting system, your agent has to tell whose code is whose.
+
+Your agent reads email only this way. It never opens Gmail or another mail site in Chrome, and it never writes or sends email. An application that can only be completed by sending an email is ruled out and removed from the tracker.
 
 Google opens its sign-in window only for an app with an OAuth client. Until ApplyDesk has one, **Connect** asks for it. Create yours once, in your own Google account:
 
@@ -88,13 +91,13 @@ ApplyDesk stores your profile, the application tracker and its own copy of each 
 
 Claude Code may not read that folder, and Chrome uploads only files your agent may read. So when your agent begins a job, ApplyDesk lays out read-only copies of the files that job may attach under `~/Library/Caches/ApplyDesk/uploads`, and removes them when the job ends.
 
-Employer passwords are kept in `passwords.json` in the data folder, encrypted with `passwords.key` beside it. Both files are readable only by your Mac user, but another program running as you could read them. Keep the two files together: without the key, the passwords can't be recovered. Your agent sends what each task needs to its AI provider under your account there. That includes your profile, document text, the sign-in details and codes it asks ApplyDesk for, and screenshots of the job pages it works on. Check that provider's privacy terms.
+Employer passwords are kept in `passwords.json` in the data folder, encrypted with `passwords.key` beside it. Both files are readable only by your Mac user, but another program running as you could read them. Keep the two files together: without the key, the passwords can't be recovered. Your agent sends what each task needs to its AI provider under your account there. That includes your profile, document text, the sign-in details it asks ApplyDesk for, the emails that arrive while a job is in progress (see [Email verification](#email-verification)), and screenshots of the job pages it works on. Check that provider's privacy terms.
 
 Conversations, profile imports, provider credentials, job searches and LinkedIn or Handshake imports saved by earlier versions stay where they are. This version does not read, show or delete them. Jobs saved from those imports stay in your tracker.
 
 ## Run from source
 
-Install Python 3.11 or newer, Google Chrome, and Apple's Command Line Tools. For PDF previews, install Poppler and put `pdftoppm` on your PATH or set `APPLYDESK_PDFTOPPM` to its executable path. If you're updating an existing checkout, rerun the `xcrun clang` command below to rebuild the native launcher for email links, then restart ApplyDesk.
+Install Python 3.11 or newer, Google Chrome, and Apple's Command Line Tools. For PDF previews, install Poppler and put `pdftoppm` on your PATH or set `APPLYDESK_PDFTOPPM` to its executable path.
 
 ```sh
 python3 -m venv .venv

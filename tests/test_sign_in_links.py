@@ -1,116 +1,77 @@
-"""Synthetic account verification emails. No browser or mailbox connection is used."""
+"""The links of one email are listed with the words that label them. Nothing is opened, and no mailbox is used."""
 
 import unittest
-from email.message import EmailMessage
 
-from applydesk.sign_in_links import MANUAL, choose_link, message_with_links
-from applydesk.sign_in_mail import message_text
+from applydesk.sign_in_links import MAX_LABEL, Buttons, message_links
 
 SITE = "https://careers.example.test"
 VERIFY = SITE + "/verify-email?token=synthetic"
 MAGIC = SITE + "/auth/magic?token=synthetic&lang=en"
 
 
-def mail(plain="", html="", subject="Example Careers"):
-    """Create MIME alternatives as sent by a fictional recruiting portal."""
-    message = EmailMessage()
-    message["Subject"] = subject
-    message.set_content(plain)
-    if html:
-        message.add_alternative(html, subtype="html")
-    return message
-
-
-def select(message, purpose="confirm_email", origin=SITE):
-    """Parse and check a synthetic email in the order used by the app."""
-    decoded = message_with_links(message.as_bytes())
-    if decoded:
-        return choose_link(*decoded, origin, purpose)
-    return None
+def links(plain="", html=""):
+    """The links of a message with these two versions, in the order the app reads them."""
+    page = Buttons()
+    page.feed(html)
+    page.close()
+    return message_links(page.buttons, plain)
 
 
 class SignInLinkTests(unittest.TestCase):
-    def test_nested_buttons_and_plain_alternatives_match_the_exact_signed_url(self):
-        """Identical alternatives count once. HTML entities are decoded once."""
+    def test_a_button_is_listed_with_its_own_words_and_its_exact_address(self):
+        """Labels split across inline tags are joined. HTML entities are decoded once."""
         html = ('<a href="https://example.test/privacy">Privacy policy</a>'
                 f'<a href="{MAGIC.replace("&", "&amp;")}"><strong>Sign</strong> in</a>')
+        self.assertEqual(links(html=html), [("Privacy policy", "https://example.test/privacy"), ("Sign in", MAGIC)])
+        signed = SITE + "/en-US/External/verifyEmail/a%2Bb%3D?sig=%2F%252F"
+        self.assertEqual(links(html=f'<a href="\n {signed} ">Verify</a>'), [("Verify", signed)])
+
+    def test_a_plain_link_is_labelled_by_the_words_before_it(self):
+        self.assertEqual(links("Verify your email: " + VERIFY), [("Verify your email", VERIFY)])
+        self.assertEqual(links("Activate your account:\n\n<" + VERIFY + ">"), [("Activate your account", VERIFY)])
+        self.assertEqual(links("Please log in:\n" + MAGIC + ".\nThanks"), [("Please log in", MAGIC)])
+        self.assertEqual(links(f"Confirm here {VERIFY} or {VERIFY}2 (help: https://example.test/help)."),
+                         [("Confirm here", VERIFY), ("Confirm here", VERIFY + "2"), ("help", "https://example.test/help")])
+
+    def test_identical_alternatives_count_once_and_the_buttons_label_wins(self):
+        html = f'<a href="{MAGIC.replace("&", "&amp;")}">Sign in</a>'
         for plain in ("", "Open this email in an HTML reader.", "Your magic link:\n" + MAGIC):
-            self.assertEqual(select(mail(plain, html), "sign_in"), MAGIC)
-        confirm = mail(html=f'<a href="{VERIFY}"><span>Confirm my email</span></a>')
-        self.assertEqual(select(confirm), VERIFY)
+            with self.subTest(plain=plain):
+                self.assertEqual(links(plain, html), [("Sign in", MAGIC)])
+        self.assertEqual(links("Your magic link:\n" + MAGIC, f'<a href="{MAGIC.replace("&", "&amp;")}"><img src="cid:button"></a>'), [("Your magic link", MAGIC)])
+        self.assertEqual(links("Verify: " + VERIFY, f'<a href="{VERIFY}2">Verify</a>'), [("Verify", VERIFY + "2"), ("Verify", VERIFY)])
 
-    def test_plain_confirmation_and_tenant_routes(self):
-        """Keep signed URLs intact and allow account confirmation on an exact tenant origin."""
-        site = "https://example.wd5.myworkdayjobs.com"
-        url = site + "/en-US/External/verifyEmail/a%2Bb%3D"
-        self.assertEqual(select(mail("Verify your email: " + VERIFY)), VERIFY)
-        self.assertEqual(select(mail("Activate your account:\n\n<" + url + ">"), origin=site), url)
-        self.assertEqual(select(mail("Please log in:\n" + MAGIC), "sign_in"), MAGIC)
+    def test_a_label_never_shows_an_address_of_its_own(self):
+        """A link can be written to look like another one; only the address it really opens is listed."""
+        html = f'<a href="https://login.example.invalid/steal">{SITE}/login</a><a href="{VERIFY}">Go to {SITE} now</a>'
+        self.assertEqual(links(html=html), [("", "https://login.example.invalid/steal"), ("Go to now", VERIFY)])
 
-    def test_different_labels_and_destinations_are_not_interchangeable(self):
-        """A single purpose must match the current request even if the origin is right."""
-        with self.assertRaises(ValueError):
-            select(mail("Sign in: " + MAGIC))
-        with self.assertRaises(ValueError):
-            select(mail("Confirm your email: " + VERIFY), "sign_in")
-        with self.assertRaises(ValueError):
-            select(mail("Confirm your email: " + VERIFY), "reset_password")
-        with self.assertRaises(ValueError):
-            select(mail("Confirm your email: " + VERIFY, f'<a href="{VERIFY}2">Verify email</a>'))
-        with self.assertRaises(ValueError):
-            select(mail("Confirm email: " + MAGIC))
-        with self.assertRaises(ValueError):
-            select(mail("Sign in: " + VERIFY), "sign_in")
-        for divider in (" or ", "\n\n"):
-            with self.subTest(divider=divider), self.assertRaises(ValueError):
-                select(mail(f"Verify your email: {VERIFY}{divider}{VERIFY}2"))
-        with self.assertRaises(ValueError):
-            select(mail("Verify your email: " + VERIFY + "\n" + "x" * 20_001))
+    def test_only_web_addresses_are_listed(self):
+        html = "".join(f'<a href="{href}">Open</a>' for href in (
+            "mailto:verify@example.test", "tel:+14155550100", "javascript:void(0)", "data:text/html,x", "file:///tmp/x", "#top",
+            "/verify-email?token=synthetic", "careers.example.test/verify", "ftp://example.test/x", ""))
+        html += '<a>No address</a><a href="https://example.test/a" href="https://example.test/b">Two addresses</a><a href="HTTP://example.test/plain">Open</a>'
+        self.assertEqual(links("Write to verify@example.test or call 415 555 0100.", html), [("Open", "HTTP://example.test/plain")])
 
-    def test_non_account_actions_are_left_to_the_user(self):
-        """A sign-in button cannot authorize a second action described in the email."""
-        for subject in ("Reset password", "Update your email", "Sign your offer", "Account recovery", "Withdraw application",
-                        "Complete purchase", "Sign the agreement", "Submit your application", "Confirm deletion"):
-            with self.subTest(subject=subject), self.assertRaises(ValueError) as error:
-                select(mail("Sign in: " + MAGIC, subject=subject), "sign_in")
-            self.assertEqual(str(error.exception), MANUAL)
+    def test_labels_are_bounded_and_hold_only_what_shows(self):
+        self.assertEqual(links(html=f'<a href="{VERIFY}">Verify\u202e my\u200b\n email\x00</a>'), [("Verify my email", VERIFY)])
+        long, = links(html=f'<a href="{VERIFY}">Verify my email {"and more " * 100}</a>')
+        self.assertEqual((len(long[0]), long[0][:15]), (MAX_LABEL, "Verify my email"))
+        # The words that lead up to a plain link end with what it is for.
+        plain, = links("word " * 100 + "To finish, verify your email: " + VERIFY)
+        self.assertTrue(len(plain[0]) <= MAX_LABEL and plain[0].endswith("To finish, verify your email"))
 
-    def test_malformed_or_untrusted_links_never_appear_in_errors(self):
-        """Only an exact HTTPS destination with an ordinary account route is eligible."""
-        for url in (
-            "http://careers.example.test/verify", "https://example.test/verify", "https://other.careers.example.test/verify",
-            "https://careers.example.test:8443/verify", "https://user@careers.example.test/verify",
-            "https://[malformed/verify", "https://careers.example.test:123456/verify", "mailto:verify@example.test",
-            SITE + "/verify?to=https%253A%252F%252Fexample.test", SITE + "/verify?next=/terms",
-            SITE + "/verify?redirect_uri=away", SITE + "/verify/../account", SITE + "/verify%0Aemail",
-            SITE + "/verify#//other.example", SITE + "/verify\\reset", SITE + "/password/reset?mode=verify",
-            SITE + "/confirm/withdraw", SITE + "/payment/verify", SITE + "/login/delete", SITE + "/offers/accept",
-            SITE + "/help", SITE + "/verify?text=" + "x" * 4096,
-        ):
-            with self.subTest(url=url), self.assertRaises(ValueError) as error:
-                select(mail(html=f'<a href="{url}">Confirm email</a>'))
-            self.assertEqual(str(error.exception), MANUAL)
+    def test_a_link_that_is_never_closed_is_still_listed(self):
+        """Mail is often written carelessly, and a link left out in silence is one the agent cannot ask about."""
+        html = f'<p><a href="{VERIFY}">Verify your email<a href="{MAGIC.replace("&", "&amp;")}">Sign in</a> or <a href="https://example.test/help">get help</p>'
+        self.assertEqual(links(html=html), [("Verify your email", VERIFY), ("Sign in", MAGIC), ("get help", "https://example.test/help")])
 
-    def test_local_addresses_are_rejected_even_if_the_origin_matches(self):
-        """A reported browser origin must not make a local destination eligible."""
-        for host in ("127.0.0.1", "[::1]", "localhost", "site.local", "example.localhost", "example.internal"):
-            origin = "https://" + host
-            with self.subTest(host=host), self.assertRaises(ValueError):
-                select(mail("Verify your email: " + origin + "/verify"), origin=origin)
+    def test_a_links_words_do_not_run_into_the_text_beside_it(self):
+        page = Buttons()
+        page.feed(f'<p>Your code is <b>482913</b><a href="{VERIFY}">Verify</a><a href="{MAGIC}">Sign in</a>now</p>')
+        page.close()
+        self.assertEqual(" ".join("".join(page.text).split()), "Your code is 482913 Verify Sign in now")
 
-    def test_unrelated_mail_attachments_and_forged_mail_are_ignored(self):
-        """No action on generic buttons, forwarded emails, attachments or mail marked as forged."""
-        self.assertIsNone(select(mail("Help: " + VERIFY, f'<a href="{VERIFY}">Click here</a>')))
-        attached = mail("Your application status")
-        attached.add_attachment(mail("Verify your email: " + VERIFY))
-        self.assertIsNone(select(attached))
-        forged = mail("Confirm email: " + VERIFY)
-        forged["Authentication-Results"] = "mx.example.test; dmarc=fail"
-        self.assertIsNone(message_with_links(forged.as_bytes()))
 
-    def test_code_lookup_keeps_its_plain_text_contract(self):
-        """An alternate button may be used without changing the existing code reader."""
-        plain = "Use this sign-in code: 123456."
-        data = mail(plain, f'<a href="{MAGIC}">Sign in</a>')
-        self.assertEqual(message_text(data.as_bytes()), ("Example Careers", plain))
-        self.assertEqual(select(data, "sign_in"), MAGIC)
+if __name__ == "__main__":
+    unittest.main()

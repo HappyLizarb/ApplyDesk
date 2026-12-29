@@ -317,15 +317,15 @@ class SavedSignInTests(EmptyWorkspace):
         self.google = connect(self, self.w)
 
     def look(self):
-        return self.w.mailbox.sign_in_code("Example Co", "careers.example.test", datetime.now(timezone.utc))
+        """Read the mail that arrived from now on: none, so each test sees only how the saved sign-in fared."""
+        return self.w.mailbox.recent_mail(datetime.now(timezone.utc))["messages"]
 
     def test_the_token_and_the_client_secret_are_kept_only_with_the_secrets(self):
         self.assertEqual(self.w.secrets.values, {SECRET: REFRESH, google_login.SECRET: CLIENT_SECRET})
         record = self.w.store.get("mailbox", "main")
         self.assertEqual(record["address"], ADDRESS)
         self.assertLess((datetime.now(timezone.utc) - datetime.fromisoformat(record["connected_at"])).total_seconds(), 60)
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            self.look()
+        self.assertEqual(self.look(), [])
         self.assertEqual(self.w.store.get("mailbox", "main"), record)  # Reading keeps no token state in the record.
         database = b"".join(path.read_bytes() for path in Path(self.temp.name).rglob("*") if path.is_file())
         for secret in SECRETS:
@@ -347,7 +347,7 @@ class SavedSignInTests(EmptyWorkspace):
             self.google.answers = {"refresh": (status, {"error": error, "error_description": "synthetic words of Google about " + REFRESH})}
             with self.subTest(status=status, error=error), self.assertRaises(ValueError) as refused:
                 self.look()
-            self.assertEqual(str(refused.exception), "The user's Google sign-in has expired. Ask the user to click Connect in Profile again, and ask them for the code.")
+            self.assertEqual(str(refused.exception), "The user's Google sign-in has expired. Ask the user to click Connect in Profile again and to complete this step on the site.")
             self.assertEqual(self.w.mailbox.status(), {"connected": True, "address": ADDRESS, "google_ready": True, "expired": True})
             self.assertEqual(self.w.store.get("mailbox", "main"), record)
             self.google.answers = {}
@@ -370,13 +370,13 @@ class SavedSignInTests(EmptyWorkspace):
 
     def test_a_lookup_that_outlives_a_disconnect_leaves_no_token_behind(self):
         self.google.during["refresh"] = lambda: self.w.mailbox.disconnect({})
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
+        with self.assertRaisesRegex(ValueError, "changed the email connection"):
             self.look()
         self.assertIsNone(self.w.mailbox.access)
 
     def test_disconnect_forgets_everything_at_once_and_revokes_in_the_background(self):
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            self.look()  # Leaves a reading token in memory.
+        self.assertEqual(self.look(), [])  # Leaves a reading token in memory.
+        self.assertIsNotNone(self.w.mailbox.access)
         escaped = []
         uncaught = patch.object(threading, "excepthook", escaped.append)
         uncaught.start()
@@ -440,28 +440,25 @@ class SavedSignInTests(EmptyWorkspace):
             self.look()
         self.assertEqual(self.w.store.get("mailbox", "main"), record)
         again = Mailbox(self.w, http=self.google)  # As the next launch builds it.
-        look = lambda: again.sign_in_code("Example Co", "careers.example.test", datetime.now(timezone.utc))
+        look = lambda: again.recent_mail(datetime.now(timezone.utc))["messages"]
         self.assertEqual(again.status(), {"connected": True, "address": ADDRESS, "google_ready": True, "expired": True})
         self.google.answers = {"refresh": OSError("synthetic")}
         with self.assertRaisesRegex(ValueError, "could not be reached"):
             look()
         self.assertTrue(again.status()["expired"])  # No answer from Google changes nothing.
         self.google.answers = {}
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            look()
+        self.assertEqual(look(), [])
         self.assertFalse(again.status()["expired"])
         self.assertEqual(self.w.store.get("mailbox", "main"), record)
 
     def test_a_reading_token_that_google_stops_taking_early_is_replaced_once(self):
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            self.look()  # Leaves a reading token that is good for an hour by the clock, though the Mac may sleep through it.
+        self.assertEqual(self.look(), [])  # Leaves a reading token that is good for an hour by the clock, though the Mac may sleep through it.
         saved, token, until = self.w.mailbox.access
         self.assertTrue(3400 < until - time.time() < 3600)  # Counted on the clock that also runs while the Mac sleeps.
         self.google.calls.clear()
         refusal, real = iter([(401, {"error": {"code": 401}})]), self.google.answer_list
         self.google.answer_list = lambda *details: next(refusal, None) or real(*details)
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            self.look()
+        self.assertEqual(self.look(), [])
         self.assertEqual(self.google.steps(), ["list", "refresh", "list"])
         self.google.calls.clear()
         self.google.answers = {"list": (401, {"error": {"code": 401}})}  # A new token refused as well is not replaced again.
@@ -471,8 +468,7 @@ class SavedSignInTests(EmptyWorkspace):
         self.assertFalse(self.w.mailbox.status()["expired"])
         self.google.answers, self.w.mailbox.access = {}, (saved, token, time.time() - 1)
         self.google.calls.clear()
-        with self.assertRaisesRegex(ValueError, "No sign-in code"):
-            self.look()
+        self.assertEqual(self.look(), [])
         self.assertEqual(self.google.steps(), ["refresh", "list"])  # A token past its time is replaced before it is offered.
 
     def test_a_sign_in_that_cannot_be_saved_says_so_and_is_withdrawn(self):

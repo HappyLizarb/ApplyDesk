@@ -4,7 +4,7 @@ import {state,h,api,refresh,busy,toast,modal} from './ui.js';
 export function mailboxButton() {
   const {connected,address,expired}=state.data.mailbox||{};
   const [label,title]=expired?['Reconnect','Your Google sign-in has expired']:
-    connected?['Connected','Connected to '+address]:['Connect','Let your agent read emailed sign-in codes'];
+    connected?['Connected','Connected to '+address]:['Connect','Let your agent read the emails that arrive while it works on a job'];
   return `<button type="button" class="quiet" data-mailbox title="${h(title)}">${label}</button>`;
 }
 
@@ -108,7 +108,7 @@ function chooseClient(retry=false) {
 // The dialog names the inbox, so the user sees which connection Disconnect ends.
 function showMailbox() {
   const dialog=modal('Email connected',`<div class="modal-body"><p>${h(state.data.mailbox.address)}</p>
-    <p class="muted small">Your agent can get the newest sign-in code for the job it is working on. Disconnecting removes ApplyDesk’s access.</p></div>`,
+    <p class="muted small">While your agent works on a job, it reads the emails that arrive, up to 10 minutes back, to find verification codes and links. Their text reaches its AI provider. Disconnecting removes ApplyDesk’s access.</p></div>`,
     '<button class="danger" data-disconnect>Disconnect</button>');
   const button=dialog.querySelector('[data-disconnect]');
   button.onclick=()=>disconnect(dialog,button);

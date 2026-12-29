@@ -1,31 +1,41 @@
-"""A read-only connection to the user's Gmail inbox, used only for verification during a job in progress."""
+"""A read-only connection to the user's Gmail, used only to read the mail that arrives during a job in progress."""
 
 import hmac
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 from . import google_login
 from .agent_contract import object_fields
-from .mail_verification import MALFORMED, LinkUnavailable, bounded_text, decode_message, message_sender, newest_link
-from .sign_in_mail import find_codes, for_employer, message_text, other_purpose, sender_domain, sent_by
+from .mail_verification import LEFT_OUT, bounded_text, decode_message, envelope, shown_mail
 from .storage import now
 
 SECRET = "google-mailbox"  # The name, in the secret store, of the token that renews the Google sign-in.
 LOOKUP_TIME = 30  # Seconds after which a lookup starts no new step, so the agent's call ends before its own time limit.
+READING_TIME = 15  # Seconds after that in which the messages Gmail handed over are read. A hostile one must not use them all.
 SIGN_IN_TIME = 600  # Seconds a sign-in window has to come back from Google.
 EARLY = 60  # Seconds before a reading token runs out at which it is replaced.
-MAIL_LIFETIME = timedelta(minutes=10)
-NEWEST = 20  # Messages checked, newest first.
-MAX_MESSAGE = 200_000  # Bytes searched of one message.
-ARRIVAL = {"format": "metadata", "metadataHeaders": "From", "fields": "internalDate,payload/headers"}  # Asks for none of a message's text.
+MAIL_LIFETIME = timedelta(minutes=10)  # However long a job has been in progress, no older mail is ever read.
+NEWEST = 20  # Messages listed, newest first.
+MAX_MESSAGE = 200_000  # Bytes read of one message.
+LARGEST = 1_400_000  # Bytes of a message that Gmail's answer can still hold. A larger one is listed without being asked for.
+# Every folder that mail arrives in, Spam included. Gmail lists Spam only when asked, and then Trash too.
+FOLDERS = "-in:trash -in:sent -in:drafts -in:chats"
+# Asks for none of a message's text: when it arrived, where it was filed, who sent it and its subject.
+ARRIVAL = (("format", "metadata"), ("metadataHeaders", "From"), ("metadataHeaders", "Subject"),
+           ("fields", "internalDate,labelIds,sizeEstimate,payload/headers"))
 WHOLE = {"format": "raw", "fields": "raw"}
-TOO_SLOW = "The mail server is too slow. Try again later, or ask the user for the code."
-NOT_OPENED = "The mail server did not open the user's inbox. Ask the user for the code."
+# What the agent is told when the mail cannot be read. The user then finishes the step that asked for an email.
+TOO_SLOW = "The mail server is too slow. Try again later, or ask the user to complete this step on the site."
+NOT_OPENED = "The mail server did not open the user's inbox. Try again later, or ask the user to complete this step on the site."
+UNREACHABLE = "The mail server could not be reached. Try again later, or ask the user to complete this step on the site."
+NOT_CONNECTED = "No mailbox is connected in Profile. Ask the user to complete this step on the site."
+CHANGED = "The user changed the email connection. Ask them to complete this step on the site."
+EXPIRED = ("The user's Google sign-in has expired. Ask the user to click Connect in Profile again and to complete this "
+           "step on the site.")
 UNFINISHED = "Google did not complete the sign-in. Close this window and click Connect again."
-EXPIRED = "The user's Google sign-in has expired. Ask the user to click Connect in Profile again, and ask them for the code."
 NOT_SAVED = ("ApplyDesk could not save the sign-in on this Mac. Check that its data folder can be written and has room, "
              "then close this window and click Connect again.")
 
@@ -34,8 +44,12 @@ class _Refused(Exception):
     """Google no longer accepts the saved sign-in, so reading has to wait for a new one."""
 
 
+class _Late(ValueError):
+    """Gmail took too long over one request, or the lookup's time ran out. What was read until then is still handed over."""
+
+
 class Mailbox:
-    """One Gmail inbox, read with Google's permission to read only; messages are parsed only on this Mac."""
+    """One Gmail mailbox, read with Google's permission to read only; nothing read from it is saved on this Mac."""
 
     def __init__(self, workspace, http=None):
         self.w = workspace
@@ -161,52 +175,25 @@ class Mailbox:
         except Exception:
             pass
 
-    def sign_in_code(self, company, site, since):
-        """Keep code extraction independent of the stricter checks for opening links."""
-        unplaced = False
-        with self._recent_mail(site, since) as messages:
-            for received, sender, content, _ in messages:
-                try:
-                    parsed = message_text(content)
-                except MALFORMED:
-                    continue
-                if not parsed:
-                    continue
-                subject, body = parsed
-                text = f"{subject}\n{body}"
-                if not (codes := find_codes(text, company)):
-                    continue
-                if not for_employer(sender, subject, body, company, site):
-                    unplaced = True
-                    continue
-                if refusal := other_purpose(text, company):
-                    raise ValueError(f"The newest code from this site {refusal}. Ask the user to handle it.")
-                if len(codes) != 1:
-                    raise ValueError("The newest email does not show one clear code. Ask the user for it.")
-                return {"code": codes[0], "sender": sender_domain(sender), "received_at": received.isoformat()}
-            if unplaced:
-                raise ValueError("This site emailed a code, but not clearly for this employer's careers sign-in. Ask the user for it.")
-            raise ValueError("No sign-in code from this site has arrived in the last 10 minutes. Wait 20 seconds and try "
-                             "again, at most three times. Then ask the user.")
+    def recent_mail(self, since):
+        """The mail that arrived since then, at most ten minutes back, newest first, as the agent reads it.
 
-    def sign_in_link(self, company, origin, since, purpose):
-        """Keep the destination inside ApplyDesk and never ask the agent for an email URL."""
-        try:
-            with self._recent_mail(urlsplit(origin).hostname, since) as messages:
-                recipients = {self.status()["address"].casefold(), self.w.profile()["identity"]["email"].casefold()}
-                return newest_link(messages, company, origin, purpose, recipients)
-        except LinkUnavailable:
-            raise
-        except ValueError:
-            raise ValueError("Check the Gmail connection in Profile or ask the user to open the email.") from None
+        Every sender and every folder that mail arrives in is listed, because the agent, not ApplyDesk, now decides
+        which message belongs to the step in front of it. No older message is ever asked for in full or returned.
+        """
+        deadline = time.monotonic() + LOOKUP_TIME
+        with self._lookup() as saved:
+            oldest = max(since, datetime.now(timezone.utc) - MAIL_LIFETIME)
+            arrived, more = self._arrived(saved, oldest, deadline)
+        return shown_mail(arrived, oldest, more, time.monotonic() + READING_TIME)
 
     @contextmanager
-    def _recent_mail(self, site, since):
+    def _lookup(self):
         """Do not release a lookup result if the user changed mailboxes during a Gmail request."""
         with self.lock:
             record = self._record()
             if not record:
-                raise ValueError("No mailbox is connected in Profile. Ask the user for the code.")
+                raise ValueError(NOT_CONNECTED)
             token = self.w.secrets.get(SECRET)
             if not token:
                 self.expired = True  # The saved sign-in is gone, as when the secret file was restored from before it.
@@ -214,8 +201,7 @@ class Mailbox:
             renewals, generation = self.renewals, self.changes
         refused = False
         try:
-            oldest = max(since, datetime.now(timezone.utc) - MAIL_LIFETIME)
-            yield self._messages(token, oldest, site, time.monotonic() + LOOKUP_TIME)
+            yield token
         except _Refused:
             refused = True
         finally:
@@ -226,28 +212,50 @@ class Mailbox:
                 elif refused or self.renewals != renewals:
                     self.expired = refused  # Google's newest answer to the saved sign-in decides.
         if changed:
-            raise ValueError("The user changed the email connection. Ask them for the code.")
+            raise ValueError(CHANGED)
         if refused:
             raise ValueError(EXPIRED)
 
-    def _messages(self, saved, oldest, site, deadline):
-        """This site's recent messages, newest first; of other senders' messages only the arrival time and sender are asked for."""
+    def _arrived(self, saved, oldest, deadline):
+        """Gmail's record and content of each message that arrived since oldest, and whether more arrived than are listed.
+
+        Gmail is asked for a message's content only once its own arrival time and labels place it in the window and
+        outside Trash, Sent, Drafts and Chats. A message that Gmail gives no details of is still counted. One slow
+        request costs only its own message. When the lookup's time runs out part of the way, the newest messages
+        are returned and the rest count as not listed.
+        """
         reading = {"saved": saved, "token": self._reading_token(saved, deadline), "renewed": False}  # One reading token a lookup.
         # Google's search counts in whole seconds, so it starts a little early; each message's own time decides below.
-        search = {"labelIds": "INBOX", "maxResults": NEWEST, "q": f"after:{int(oldest.timestamp()) - 1}", "fields": "messages/id"}
-        listed = self._read(reading, deadline, "/messages", search).get("messages")
-        for item in listed if isinstance(listed, list) else []:
-            name = item.get("id") if isinstance(item, dict) else None
-            if not bounded_text(name, 100):
-                continue
-            path = "/messages/" + quote(name, safe="")
-            details = self._read(reading, deadline, path, ARRIVAL)
-            envelope = message_sender(details)
-            if not envelope or envelope[0] < oldest or not sent_by(envelope[1], site):
-                continue
-            raw = self._read(reading, deadline, path, WHOLE).get("raw")
-            if decoded := decode_message(raw, MAX_MESSAGE):
-                yield *envelope, *decoded
+        search = {"includeSpamTrash": "true", "maxResults": NEWEST, "q": f"after:{int(oldest.timestamp()) - 1} {FOLDERS}",
+                  "fields": "messages/id,nextPageToken"}
+        reply = self._read(reading, deadline, "/messages", search)
+        listed = reply.get("messages", []) if reply is not None else None
+        if not isinstance(listed, list) or not all(isinstance(item, dict) and bounded_text(item.get("id"), 100) for item in listed):
+            raise ValueError(NOT_OPENED)  # An answer that cannot be read is never taken for an empty mailbox.
+        newest, arrived, slow, cut = listed[:NEWEST], [], False, False
+        for index, item in enumerate(newest):
+            path, found = "/messages/" + quote(item["id"], safe=""), None
+            try:
+                details = self._read(reading, deadline, path, ARRIVAL)
+                if details is None:
+                    continue  # Deleted since it was listed.
+                found = envelope(details)
+                if not found:
+                    arrived.append((None, None))
+                elif found[0] >= oldest and not found[1] & LEFT_OUT:
+                    size = details.get("sizeEstimate")
+                    fits = not isinstance(size, int) or size <= LARGEST
+                    whole = self._read(reading, deadline, path, WHOLE) if fits else None
+                    arrived.append((found, decode_message((whole or {}).get("raw"), MAX_MESSAGE)))
+            except _Late:
+                slow = True
+                arrived.append((found, None))  # Listed with what is known of it, which may be nothing.
+                if time.monotonic() >= deadline:
+                    cut = index + 1 < len(newest)  # The newest messages were read; the agent is told that there are more.
+                    break
+        if slow and not any(content for _, content in arrived):
+            raise _Late(TOO_SLOW)  # Nothing was read, and that must not look like an empty mailbox.
+        return arrived, cut or len(listed) > NEWEST or bool(reply.get("nextPageToken"))
 
     def _reading_token(self, saved, deadline):
         """A short-lived token for reading, kept until shortly before it runs out and then made again with the saved one."""
@@ -271,7 +279,7 @@ class Mailbox:
         return token
 
     def _read(self, reading, deadline, path, query):
-        """Read one Gmail response, treating a vanished message as an empty result."""
+        """Read one Gmail response; None for a message that has vanished."""
         url = f"{google_login.GMAIL}{path}?{urlencode(query)}"
         status, reply = self._ask(deadline, url, bearer=reading["token"])
         if status == 401 and not reading["renewed"]:
@@ -280,7 +288,7 @@ class Mailbox:
             reading.update(token=self._reading_token(reading["saved"], deadline), renewed=True)
             status, reply = self._ask(deadline, url, bearer=reading["token"])
         if status == 404:
-            return {}
+            return None
         if status != 200:
             self.access = None  # A reading token that Google turned down is not offered again.
             raise ValueError(NOT_OPENED)
@@ -290,10 +298,10 @@ class Mailbox:
         """One call to Google within what is left of the lookup's time."""
         left = deadline - time.monotonic()
         if left <= 0:
-            raise ValueError(TOO_SLOW)
+            raise _Late(TOO_SLOW)
         try:
             return self.http(url, timeout=min(google_login.TIMEOUT, left), **details)
         except TimeoutError:
-            raise ValueError(TOO_SLOW) from None
+            raise _Late(TOO_SLOW) from None
         except OSError:
-            raise ValueError("The mail server could not be reached. Try again later, or ask the user for the code.") from None
+            raise ValueError(UNREACHABLE) from None

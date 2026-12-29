@@ -98,7 +98,7 @@ five sub-agents fill forms for different employers. It starts all jobs in the sa
 session and gives each worker the answers and file paths needed for just that form. The worker
 hands back the same tab for sign-in, verification, questions and final review. The main agent
 checks the returned tab ID and the visible employer, job and applicant before continuing.
-Passwords, codes and verification links stay with the main agent.
+Passwords, codes, verification links and email text stay with the main agent.
 
 If handoff is unavailable, Codex works alone in one extension tab at a time. If the extension
 is unavailable, Codex can choose native Computer Use before starting a job. Only that fallback
@@ -175,7 +175,11 @@ While a job is in progress, the ApplyDesk window refuses to delete documents, re
 remove jobs. Quitting ApplyDesk ends the run, and your agent asks you before starting another.
 
 Your agent never writes or sends email. It skips an application that can only be completed by
-sending one.
+sending one. When a job in progress asks for an emailed code or link, the main agent reads the
+emails that arrive while that job is in progress, up to 10 minutes back, through ApplyDesk's
+read-only Gmail connection (`recent_mail`). It picks out the code or link itself, so the text of
+those emails, unrelated ones included, reaches its AI provider. It never opens Gmail or another
+mail site in Chrome. See [Email verification](../README.md#email-verification).
 
 A long application takes many steps. Each one counts toward your agent's usage
 limits, and screenshots use more.

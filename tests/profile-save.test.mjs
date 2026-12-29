@@ -130,8 +130,8 @@ test('personal details holds contact, address and disclosures before websites an
 // The button beside Email names the state of the Google sign-in, with the address escaped in its tooltip.
 test('the email button reads Connect, Connected or Reconnect',()=>{
   const google={google_ready:true,expired:false};
-  for(const [mailbox,label,title] of [[undefined,'Connect','Let your agent read emailed sign-in codes'],
-    [{...google,connected:false,address:''},'Connect','Let your agent read emailed sign-in codes'],
+  for(const [mailbox,label,title] of [[undefined,'Connect','Let your agent read the emails that arrive while it works on a job'],
+    [{...google,connected:false,address:''},'Connect','Let your agent read the emails that arrive while it works on a job'],
     [{...google,connected:true,address:'a<b>@example.invalid'},'Connected','Connected to a&lt;b&gt;@example.invalid'],
     [{...google,connected:true,address:'a@example.invalid',expired:true},'Reconnect','Your Google sign-in has expired']]){
     state.data.mailbox=mailbox;

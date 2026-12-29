@@ -8,8 +8,6 @@ import subprocess
 import time
 from pathlib import Path
 
-from .account_scope import https_origin
-
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
@@ -90,25 +88,6 @@ def launcher_path():
     if not bundle and built.is_file():
         return built
     return (bundle or module.parent.parent / "ApplyDesk.app") / "Contents/MacOS/ApplyDesk"
-
-
-def open_employer_link(url):
-    """Pass an approved link only over stdin and require Chrome to acknowledge the handoff."""
-    failure = "Could not confirm the link opened in Chrome. Ask the user to open the email and continue manually."
-    if not isinstance(url, str) or not url.isascii() or len(url) > 4096 or re.search(r"[\\\x00-\x20\x7f]", url):
-        raise RuntimeError(failure)
-    try:
-        https_origin(url)
-        launcher, command = launcher_path(), "--open-employer-link"
-        # Older launchers start a workspace for unknown options. Never send a link to one.
-        if command.encode() not in launcher.read_bytes():
-            raise RuntimeError(failure)
-        result = subprocess.run([str(launcher), command], input=url.encode("ascii"), stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=8)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise RuntimeError(failure) from None
-    if result.returncode or result.stdout != b"opened\n":
-        raise RuntimeError(failure)
 
 
 def focus_window(root):

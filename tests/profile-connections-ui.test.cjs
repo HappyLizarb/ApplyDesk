@@ -99,7 +99,7 @@ async function connectChecks(page) {
   await connect.click();
   assert.equal(await dialog.locator('#modal-title').textContent(),'Email connected');
   assert.deepEqual(await dialog.locator('.modal-body p').allTextContents(),[address,
-    'Your agent can get the newest sign-in code for the job it is working on. Disconnecting removes ApplyDesk’s access.']);
+    'While your agent works on a job, it reads the emails that arrive, up to 10 minutes back, to find verification codes and links. Their text reaches its AI provider. Disconnecting removes ApplyDesk’s access.']);
   assert.equal(await dialog.locator('.modal-body b').count(),0);
   await screenshot(page,'mailbox-dialog.png');
   await dialog.locator('[data-disconnect]').click();

@@ -1,30 +1,35 @@
 """Employer account and verification actions scoped to one job in progress."""
 
-import hashlib
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+import re
+from datetime import datetime
 
-from .account_attempts import LoginUnavailable, account_status, note_issued, record_outcome
+from .account_attempts import LoginUnavailable, note_issued, record_outcome
 from .account_scope import employer_key, https_origin
 from .agent_contract import string
 from .applicant_answers import disciplinary_answer
 from .employer_accounts import EmployerAccounts
-from .lifecycle import open_employer_link
-from .mailbox import MAIL_LIFETIME
-from .public_source import listing
-from .sign_in_links import AUTHORITY
-from .tool_catalog import ACCOUNT_ACTIONS, ACCOUNT_OUTCOMES, LINK_PURPOSES
+from .sign_in_mail import sender_domain
+from .tool_catalog import ACCOUNT_ACTIONS, ACCOUNT_OUTCOMES
 
 ACCOUNT_RESERVED = "A submission is reserved. Resolve its outcome before any account actions."
+DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")  # A name fit for the job's history.
+
+
+def _history_line(messages):
+    """What the job's history keeps of a lookup: how many messages the agent was shown and their senders' domains."""
+    if not messages:
+        return "Your agent looked for new email and found none."
+    domains = {sender_domain(message.get("from", {}).get("address", "")) for message in messages}
+    named = sorted(domain for domain in domains if DOMAIN.fullmatch(domain))
+    senders = ", ".join(named + ["an unknown sender"] * (len(named) < len(domains)))
+    return f"Your agent was shown {len(messages)} new email{'' if len(messages) == 1 else 's'}, sent from {senders}."
 
 
 class ApplicantAccess:
-    """Hand the agent one secret at a time, scoped to the job in progress that the call names."""
+    """Hand the agent a login or the newly arrived mail, scoped to the job in progress that the call names."""
 
     def __init__(self, runs):
         self.runs, self.w = runs, runs.w
-        self.used_codes = {}  # Job ID -> when its last released code arrived; the code itself is never kept.
-        self.used_links = {}  # Only fingerprints and expiry times, including uncertain Chrome handoffs.
 
     def account(self, session_id, data):
         """Issue credentials for this job, or give the agent a clear next step when no login is available."""
@@ -55,65 +60,25 @@ class ApplicantAccess:
             run, job = self.runs.jobs.in_progress(session_id, data, reserved_error=ACCOUNT_RESERVED)
             return record_outcome(self.w, run, job, origin, action, outcome)
 
-    def sign_in_code(self, session_id, data):
-        """Return the newest code the site the agent is on emailed for this employer, whatever the code is for.
+    def recent_mail(self, session_id, data):
+        """Hand the agent the mail that arrived during this visit to the job, at most ten minutes back.
 
-        The user decided that the agent enters every emailed code: sign-in, a new account, a password reset they
-        approved, or a check after Submit. The mail must still come from that site and be about this employer.
+        The user decided that the agent reads these emails and picks out the code or link itself, instead of
+        ApplyDesk matching senders and wording. So every sender and folder is listed, unrelated mail included.
+        What stays here: the job must be in progress in this agent session before and after the lookup, no older
+        mail is read, and only the senders' domains are kept, in the job's history.
         """
         with self.runs.lock:
             run, job = self.runs.jobs.in_progress(session_id, data)
-        origin, started = https_origin(string(data["sign_in_url"], 2000)), run["in_progress"][job["id"]]["started_at"]
-        since = max(datetime.fromisoformat(started), self.used_codes.get(job["id"], datetime.min.replace(tzinfo=timezone.utc)))
-        found = self.w.mailbox.sign_in_code(job["company"], urlsplit(origin).hostname, since)
+            visit = run["in_progress"][job["id"]]
+        found = self.w.mailbox.recent_mail(datetime.fromisoformat(visit["started_at"]))
         with self.runs.lock, self.w.store.lock:  # The user may have quit, or the job may have ended, during the lookup.
             self.w.agent.check_active()
-            self.runs.jobs.in_progress(session_id, data)
-            # Mail times have whole seconds; a code that was already used is never returned again.
-            self.used_codes[job["id"]] = datetime.fromisoformat(found["received_at"]) + timedelta(seconds=1)
-            self.w.store.job(job["id"], event=f"Your agent used a sign-in code emailed by {found['sender']}.")
+            run, _ = self.runs.jobs.in_progress(session_id, data)
+            if run["in_progress"][job["id"]] is not visit:
+                raise ValueError("This job was started again during the lookup. Call recent_mail again.")
+            self.w.store.job(job["id"], event=_history_line(found["messages"]))
         return found
-
-    def _link_origin(self, job, data):
-        """A caller's page alone cannot authorize a destination for an emailed login."""
-        page = string(data["sign_in_url"], 2000)
-        if (data["purpose"] not in LINK_PURPOSES or "?" in page or "#" in page or "\\" in page
-                or not AUTHORITY.fullmatch(urlsplit(page).netloc)):
-            raise ValueError("Use the requesting HTTPS page without tokens, query or fragment and a supported purpose.")
-        origin = https_origin(page)
-        account = self.w.store.get("employer_account", employer_key(job))
-        if account and account.get("reset_key"):
-            raise ValueError("Ask the user to finish account recovery manually.")
-        if account_status(account) == "confirmed" and account["origin"] == origin:
-            return origin
-        if https_origin(listing(job)[0]) != origin:
-            raise ValueError("This site does not match the listing or confirmed employer login. Ask the user to continue.")
-        return origin
-
-    def open_sign_in_link(self, session_id, data):
-        """Check the job and mailbox again after Gmail answers, then send the URL only to Chrome."""
-        mailbox = self.w.mailbox
-        with self.runs.lock:
-            run, job = self.runs.jobs.in_progress(session_id, data)
-            entry = run["in_progress"][job["id"]]
-            origin = self._link_origin(job, data)
-            generation = mailbox.changes
-        since = datetime.fromisoformat(entry["started_at"])
-        received, link = mailbox.sign_in_link(job["company"], origin, since, data["purpose"])
-        with self.runs.lock, mailbox.lock, self.w.store.lock:
-            self.w.agent.check_active()
-            run, current = self.runs.jobs.in_progress(session_id, data)
-            if (run["in_progress"][job["id"]] is not entry or current["company"] != job["company"]
-                    or generation != mailbox.changes or self._link_origin(current, data) != origin):
-                raise ValueError("The application or mailbox changed. Ask the user to continue.")
-            now = datetime.now(timezone.utc)
-            self.used_links = {key: end for key, end in self.used_links.items() if end > now}
-            fingerprint = hashlib.sha256(link.encode()).digest()
-            if fingerprint in self.used_links or not now - MAIL_LIFETIME <= received <= now:
-                raise ValueError("This link is unavailable or already handled. Check the open tab with the user.")
-            self.used_links[fingerprint] = now + MAIL_LIFETIME
-            open_employer_link(link)
-        return {"status": "opened", "purpose": data["purpose"]}
 
     def discipline(self, session_id, data):
         """Return the saved disciplinary answer for the exact form question that asks for it."""

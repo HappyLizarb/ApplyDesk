@@ -8,7 +8,8 @@
    are unavailable, stop. You can still use ApplyDesk for the profile, uploads and tracker.
 3. Use only the files that `begin_job`, `refresh_job` or `write_cover_letter` return for this job.
    Recheck the latest names and paths before attaching. Never type a path on a web page.
-4. Never write or send email. Follow `forms` for sign-in. Create an employer account only when required.
+4. Never write or send email. Read email only with `recent_mail`, as `forms` says, and never open
+   a mail site. Follow `forms` for sign-in. Create an employer account only when required.
    Ask the user before starting password recovery. Stop at human checks and follow `workflow`.
 5. Only the main agent reviews, reserves, submits once and records. Use a fresh screenshot after
    every action. Click only visible controls and verify focus before entering any information.
@@ -60,8 +61,8 @@ await pick_j0123456789abcdef0123456789abcdef.setFiles(["/exact/staged/path.pdf"]
 
 Up to five different employers at once, one worker per job. The main agent keeps the run's MCP
 session and handles `begin_job`, `earlier_form`, credentials, verification, writing and all
-other run calls. Workers read the rules and use only their assigned job brief. No credentials
-or codes in handoffs. Each worker names its session with its job handle immediately after
+other run calls. Workers read the rules and use only their assigned job brief. No credentials,
+codes or email text in handoffs. Each worker names its session with its job handle immediately after
 connecting. It opens one tab, reports that exact ID and stops before submission. To hand off,
 mark the tab, stop using it and send the job ID, tab ID, files, answers and outstanding questions.
 The main agent waits for release, matches the reported tab ID and group, and checks a fresh
