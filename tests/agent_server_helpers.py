@@ -32,7 +32,8 @@ class AgentServerFixture(unittest.TestCase):
         self.instance = LocalInstance(self.root)
         self.workspace = Workspace(self.root, secrets=MemorySecrets())
         self.server = AppServer(self.workspace)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # Shutting down waits for the serving loop's next look, which by default comes only every half second.
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.instance.publish(self.server.launch_url)
 
