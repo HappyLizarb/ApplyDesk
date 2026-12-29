@@ -1,6 +1,7 @@
 """Track what the agent actually requested separately from what the employer accepted."""
 
 from .account_scope import employer_key
+from .storage import now
 
 
 class LoginUnavailable(ValueError):
@@ -72,7 +73,8 @@ def _resolve(record, action, outcome, secrets):
         if not secrets.get(replacement):
             raise ValueError("The pending password is unavailable. Ask the user to update the saved login.")
         previous = record["secret_key"]
-        record.update(secret_key=replacement, has_password=True, status="confirmed")
+        # The new time changes the Accounts page's list, which is what makes the page read the password again.
+        record.update(secret_key=replacement, has_password=True, status="confirmed", reset_at=now())
         return previous
     record["status"] = outcome
     if action == "create_account" and outcome == "rejected":

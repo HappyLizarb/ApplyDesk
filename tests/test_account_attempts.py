@@ -168,6 +168,15 @@ class PortalAccountTests(HubFixture):
         self.assertNotIn("reset_key", record)
         self.assertEqual(self.accounts.reveal({"id": record["id"]})["password"], "synthetic-existing")
 
+    def test_the_accounts_page_learns_of_a_confirmed_reset(self):
+        """The page reads passwords again only when its list of accounts changes, so a new password must change the list."""
+        self.save_existing()
+        candidate = self.request("reset_password")
+        staged = self.accounts.listing()
+        self.report("reset_password")
+        self.assertNotEqual(self.accounts.listing(), staged)
+        self.assertEqual(self.accounts.reveal({"id": staged[0]["id"]})["password"], candidate["password"])
+
     def test_approved_reset_after_a_rejected_login_restores_sign_in(self):
         """Once the applicant approves recovery, the replacement works only after portal confirmation."""
         self.save_existing()
