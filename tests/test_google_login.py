@@ -95,6 +95,20 @@ class SignInRequestTests(EmptyWorkspace):
         self.assertEqual(self.w.mailbox.status(), {"connected": False, "address": "", "google_ready": True, "expired": False})
         self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
 
+    def test_a_new_sign_in_replaces_a_saved_token_that_cannot_be_read(self):
+        def unreadable(key):
+            if key == SECRET:
+                raise RuntimeError("synthetic: this entry cannot be decrypted")
+            return CLIENT_SECRET
+        with patch.object(self.w.secrets, "get", side_effect=unreadable):
+            self.assertEqual(sign_in(self.w.mailbox), CONNECTED)
+        self.assertEqual(self.w.secrets.values[SECRET], REFRESH)
+
+    def test_a_sign_in_whose_last_step_fails_does_not_name_a_mailbox_without_its_token(self):
+        with patch.object(self.w.store, "delete", side_effect=sqlite3.OperationalError("synthetic")):
+            self.assertFalse(sign_in(self.w.mailbox)[1])
+        self.assertFalse(self.w.mailbox.status()["connected"])
+
     def test_a_sign_in_that_the_database_refuses_is_withdrawn_as_well(self):
         """SQLite reports a full disk with an error of its own kind, which is no OSError."""
         withdrawn, put = threading.Event(), self.w.store.put

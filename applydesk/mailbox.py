@@ -144,11 +144,13 @@ class Mailbox:
         with self.lock:
             if self.changes != pending["change"]:
                 return "The email connection was changed again in the meantime, so this sign-in was not saved."
-            earlier = self.w.secrets.get(SECRET)
+            earlier = None
+            with suppress(RuntimeError):  # A saved token that cannot be read any more is simply replaced.
+                earlier = self.w.secrets.get(SECRET)
             try:
                 self.w.secrets.set(SECRET, token)
-                self.w.store.put("mailbox", "main", {"address": address, "connected_at": now()})
                 self.expired, self.access = False, None
+                self.w.store.put("mailbox", "main", {"address": address, "connected_at": now()})  # Last, so that no mailbox is named without its token.
                 return None
             except (OSError, sqlite3.Error):  # As when the data folder is read-only or the disk is full.
                 with suppress(OSError, RuntimeError):  # A token that is about to be withdrawn takes no other's place.
