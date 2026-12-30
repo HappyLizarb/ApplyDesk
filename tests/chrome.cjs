@@ -198,6 +198,7 @@ class Connection {
   send(method,params={},sessionId) {
     const id=++this.next;
     return new Promise((resolve,reject)=>{
+      if(this.socket.readyState!==WebSocket.OPEN)return reject(new Error('Chrome closed.'));  // No answer can come any more.
       this.waiting.set(id,{resolve,reject});
       this.socket.send(JSON.stringify({id,method,params,sessionId}));
     });
@@ -413,12 +414,14 @@ class Browser {
     return page;
   }
   async close() {
-    const gone=new Promise(resolve=>this.process.once('exit',resolve));
-    await this.connection.send('Browser.close').catch(()=>this.process.kill());
-    const timer=setTimeout(()=>this.process.kill('SIGKILL'),5000);
-    await gone;
-    // A timer left running, or the pipe that Chrome's helper processes still hold, would keep the test's own process alive.
-    clearTimeout(timer);
+    if(this.process.exitCode===null&&this.process.signalCode===null){  // Otherwise Chrome is gone, and its exit was already told.
+      const gone=new Promise(resolve=>this.process.once('exit',resolve));
+      const timer=setTimeout(()=>this.process.kill('SIGKILL'),5000);
+      this.connection.send('Browser.close').catch(()=>this.process.kill());
+      await gone;
+      clearTimeout(timer);
+    }
+    // The pipe that Chrome's helper processes still hold would keep the test's own process alive.
     this.process.stderr.destroy();
     fs.rmSync(this.folder,{recursive:true,force:true,maxRetries:5});
   }
