@@ -11,10 +11,10 @@ const jobInProgress = 'Your agent is applying to a job. Try again once it record
 function workspace() {
   const resume = {id: 'resume', kind: 'resume', filename: 'Resume <example>.pdf', category: 'Publishing', role: 'Publishing', years: '0', levels: ['Entry level'], image_paths: ['resume/page.png'], source_path: 'resume/original.pdf', pdf_path: 'resume/original.pdf'};
   return {
-    resumes: [resume], documents: [], tasks: [],
+    resumes: [resume], uploads: [resume], tasks: [],
     profile: {identity: {city: ''}, education: [], experiences: [], projects: [], authorizations: [], websites: [], skills: [],
       industries: [{name: 'Publishing', years: '0', levels: ['Entry level']}], preferences: {levels: ['Entry level'], disability: 'unknown', veteran: 'unknown'}, confirmed: true},
-    jobs: [{id: 'job', company: 'Example', title: 'Publishing Assistant', status: 'submitted', resume_id: 'resume', cover_state: 'not_required', history: []}],
+    jobs: [{id: 'job', company: 'Example', title: 'Publishing Assistant', status: 'submitted', resume_id: 'resume', history: []}],
   };
 }
 
@@ -24,7 +24,7 @@ async function routeRequest(route, fixture) {
   assert.equal(url.origin, origin);
   if (url.pathname === '/api/state') return route.fulfill({json: fixture.data});
   if (url.pathname === '/api/document') {
-    const records=[...(fixture.data.uploads||[]),...(fixture.data.resumes||[]),...fixture.data.documents];
+    const records=[...(fixture.data.uploads||[]),...(fixture.data.resumes||[])];
     const record=records.find(item=>item.id===url.searchParams.get('id'));
     if(!record)return route.fulfill({status:400,json:{error:'Document not found.'}});
     return route.fulfill({json:record});
@@ -74,7 +74,6 @@ async function routeWrite(route,fixture,url) {
     fixture.data.resumes = fixture.data.resumes.filter(item => item.id !== data.document_id);
     fixture.data.uploads=(fixture.data.uploads||[]).filter(item=>item.id!==data.document_id);
     for(const row of fixture.data.profile.education)if(row.transcript_id===data.document_id)row.transcript_id='';
-    if(fixture.data.profile.transcript_id===data.document_id)fixture.data.profile.transcript_id=null;
     fixture.data.jobs.forEach(job=>{if(job.resume_id===data.document_id)job.resume_id=null;});
     return route.fulfill({json: {removed: true, cleanup_pending: false}});
   }
@@ -127,7 +126,7 @@ async function readOnlyDocumentChecks(page, fixture) {
   const archived={id:'archive',kind:'document',title:'Earlier resume',document_type:'resume',
     image_paths:['archive/page.png'],pdf_path:'archive/record.pdf'};
   fixture.data=workspace();
-  fixture.data.documents=[archived];
+  fixture.data.uploads=[archived];
   fixture.data.jobs[0].attachments=[{kind:'resume',document_id:'archive',filename:'Earlier resume.pdf'}];
   await page.goto(origin+'/#applications');
   await page.reload();
@@ -141,37 +140,34 @@ async function readOnlyDocumentChecks(page, fixture) {
   assert.equal(await page.getByRole('link',{name:'Download PDF'}).getAttribute('download'),'Earlier resume.pdf');
   await page.locator('#modal .close').click();
   assert.equal(fixture.writes.length,before);
-  fixture.data.documents=[];
+  fixture.data.uploads=[];
   await page.reload();
   await page.click('[data-detail="job"]');
   await page.locator('#modal').getByText('Earlier resume.pdf · removed').waitFor();
   assert.equal(await page.locator('#modal [data-doc]').count(),0);
 }
 
-// The board opens a letter written for a job and says whether the application used it; other rows show a dash.
+// The board opens a letter written for a job; other rows show a dash.
 async function coverLetterChecks(page, fixture) {
   // A generated letter has a PDF and no uploaded original.
   const letter={id:'letter',kind:'document',document_type:'cover_letter',job_id:'job',title:'Example Applicant Cover Letter',
     filename:'Example Applicant Cover Letter.pdf',image_paths:['letter/page.png'],pdf_path:'letter/letter.pdf'};
   const cell=page.locator('tbody tr td:nth-child(4)');
   fixture.data=workspace();
-  fixture.data.documents=[letter];
+  fixture.data.uploads=[letter];
   await page.goto(origin+'/#applications');
   await page.reload();
   await cell.getByText('—',{exact:true}).waitFor();
-  // The cell holds the link alone, whether or not the application used the letter.
-  for(const cover_state of ['generated','used']){
-    Object.assign(fixture.data.jobs[0],{cover_id:'letter',cover_state});
-    await page.reload();
-    await cell.locator('[data-doc="letter"]').waitFor();
-    assert.equal((await cell.textContent()).trim(),'View letter');
-  }
+  fixture.data.jobs[0].cover_id='letter';
+  await page.reload();
+  await cell.locator('[data-doc="letter"]').waitFor();
+  assert.equal((await cell.textContent()).trim(),'View letter');
   await cell.locator('[data-doc="letter"]').click();
   await page.getByRole('heading',{name:'Example Applicant Cover Letter',exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Download PDF',exact:true}).getAttribute('download'),'Example Applicant Cover Letter.pdf');
   assert.equal(await page.locator('#modal [download]').count(),1);
   await page.locator('#modal .close').click();
-  fixture.data.documents=[];
+  fixture.data.uploads=[];
   await page.reload();
   await cell.getByText('—',{exact:true}).waitFor();
 }

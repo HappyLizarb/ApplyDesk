@@ -11,7 +11,6 @@ function fixture() {
   data.profile.preferences.relative_companies=['Existing, Inc.','Former employer'];
   data.profile.education=[{school_id:'school-0',transcript_id:'transcript',institution:'Example University',degree:'Bachelor of Arts',field:'History and Geography',gpa:'',gpa_scale:'',start:'2013',end:'2017',coursework:'Cartography, Social History, Public Archives'}];
   data.profile.projects=[{name:'Existing project',details:'Previously saved fact'}];
-  data.profile.transcript_id=null;
   data.uploads=['profile','transcript','old-resume'].map(id=>({id,kind:id==='old-resume'?'resume':id,filename:id+'.pdf',source_path:id+'/original.pdf',pdf_path:id+'/original.pdf'}));
   return {data,writes:[],failDelete:false};
 }
@@ -86,7 +85,7 @@ async function route(route,fixture) {
   if(route.request().method()!=='POST'||url.pathname!=='/api/profile')return routeRequest(route,fixture);
   const data=route.request().postDataJSON();
   fixture.writes.push({path:url.pathname,data});
-  fixture.data.profile={...data,revision:fixture.data.profile.revision+1,transcript_id:fixture.data.profile.transcript_id};
+  fixture.data.profile={...data,revision:fixture.data.profile.revision+1};
   return route.fulfill({json:fixture.data.profile});
 }
 
@@ -99,20 +98,14 @@ async function hiddenSectionChecks(page,fixture) {
   assert.deepEqual(fixture.data.profile.projects,[{name:'Existing project',details:'Previously saved fact'}]);
 }
 
-// Personal details reads as Contact, Address and the optional disclosures, and every field keeps the name it is saved under.
+// Personal details reads as Contact, Address and the optional disclosures; profile-save.test.mjs pins the fields and their order.
 async function groupChecks(page) {
   await page.goto(origin+'/#profile');
   const personal=page.locator('#profile-form > .panel').filter({has:page.getByRole('heading',{name:'Personal details',exact:true})});
   const groups=personal.locator('.profile-group'),fields=part=>part.locator('input,select');
-  const names=part=>fields(part).evaluateAll(nodes=>nodes.map(node=>node.name));
   const boxes=part=>fields(part).evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
   assert.deepEqual(await personal.locator('.group-title, .profile-detail-list h3').allTextContents(),['Contact','Address','Optional information','Optional disclosures','Websites','Resumes']);
-  assert.deepEqual(await names(groups.nth(0)),['identity.legal_name','identity.family_name','identity.preferred_name','identity.email','identity.phone_country_code','identity.phone','identity.phone_type']);
-  assert.deepEqual(await names(groups.nth(1)),['identity.street_address','identity.city','identity.region','identity.postal_code','identity.country']);
-  assert.deepEqual(await names(personal.locator('.profile-detail-list').first()),['age_18_or_older','drivers_license','drivers_license_state','minimum_salary_currency','minimum_salary','willing_to_relocate']);
-  assert.deepEqual(await names(personal.locator('.profile-detail-list').nth(1)),['disability','hispanic','race','ethnicity','gender','pronouns','disciplinary_action','disciplinary_kind','veteran_service','veteran']);
   assert.equal(await personal.getByLabel('Postal code',{exact:true}).getAttribute('name'),'identity.postal_code');
-  assert.equal(await page.getByText('Postal code · optional').count(),0);
   // The small headings are capitals by style only; the words stay as written for a screen reader or a search.
   assert.equal(await groups.nth(0).getByRole('heading',{name:'Contact',exact:true}).evaluate(node=>getComputedStyle(node).textTransform),'uppercase');
   // Three columns: the names share the first row; email, calling code, phone and phone type end on one line below it.
@@ -136,7 +129,6 @@ async function websiteAndUploadChecks(page,fixture) {
   await page.goto(origin+'/#profile');
   const personal=page.locator('#profile-form > .panel').filter({has:page.getByRole('heading',{name:'Personal details',exact:true})});
   assert.equal(await personal.locator('.website-list-row').count(),2);
-  assert.deepEqual(await personal.locator('.profile-detail-list h3').allTextContents(),['Optional information','Optional disclosures','Websites','Resumes']);
   const education=page.locator('#profile-form > .panel').filter({has:page.getByRole('heading',{name:'Education',exact:true})});
   assert.deepEqual(await education.locator('.profile-detail-list h3').allTextContents(),['Transcript · optional','SAT / ACT / GRE scores · optional']);
   await page.locator('[name="websites.1.type"]').selectOption('GitHub');

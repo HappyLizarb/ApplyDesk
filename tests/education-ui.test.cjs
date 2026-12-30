@@ -12,7 +12,6 @@ function educationFixture(){
   ];
   data.uploads=[{id:'earlier',kind:'transcript',filename:'Earlier transcript.pdf',source_path:'earlier/original.pdf'},
     {id:'old',kind:'transcript',filename:'Other format.docx',source_path:'old/original.docx',pdf_path:'old/preview/original.pdf'}];
-  data.profile.transcript_id='earlier';
   return {data,writes:[]};
 }
 
@@ -22,7 +21,7 @@ async function route(request,fixture){
   if(req.method()!=='POST')return routeRequest(request,fixture);
   const payload=req.postDataJSON(),profile=fixture.data.profile;
   if(url.pathname==='/api/profile'){
-    fixture.data.profile={...payload,revision:profile.revision+1,transcript_id:null};
+    fixture.data.profile={...payload,revision:profile.revision+1};
     return request.fulfill({json:fixture.data.profile});
   }
   if(url.pathname!=='/api/import')return routeRequest(request,fixture);

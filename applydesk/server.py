@@ -119,9 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/state":
             return self._json(self.server.workspace.state())
         if parsed.path == "/api/document":
-            service = self.server.workspace.docs
-            identity = query.get("id", [""])[0]
-            return self._json(service.preview(identity) if query.get("preview") == ["1"] else service.get(identity))
+            return self._json(self.server.workspace.docs.preview(query.get("id", [""])[0]))
         if parsed.path == "/api/writing-style":
             return self._json({"text": read_style(self.server.workspace)})
         if parsed.path == "/api/profile/export":

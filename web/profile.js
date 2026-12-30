@@ -106,16 +106,12 @@ function readForm(form) {
   });
   result.test_scores=Object.fromEntries(Object.keys(testScores).map(key=>[key,String(values.get('test_scores.'+key)||'').trim()]));
   result.skills=String(values.get('skills')||'').split(/[,\n]/).map(item=>item.trim()).filter(Boolean);
-  result.preferences={disability:values.get('disability'),
-    age_18_or_older:values.get('age_18_or_older')||'unknown',
+  const read=(keys,blank)=>Object.fromEntries(keys.map(key=>[key,String(values.get(key)||blank).trim()]));
+  result.preferences={...read(['disability','age_18_or_older','disciplinary_action','drivers_license','willing_to_relocate','veteran','veteran_service','hispanic'],'unknown'),
+    ...read(['pronouns','race','ethnicity','gender'],''),...read(['minimum_salary_currency'],'USD'),
     relative_companies:values.getAll('relative_companies').map(name=>name.trim()),
-    disciplinary_action:values.get('disciplinary_action')||'unknown',
     disciplinary_kind:values.get('disciplinary_action')==='yes'?String(values.get('disciplinary_kind')||''):'',
-    pronouns:String(values.get('pronouns')||'').trim(),
-    drivers_license:values.get('drivers_license')||'unknown',willing_to_relocate:values.get('willing_to_relocate')||'unknown',
     drivers_license_state:values.get('drivers_license')==='yes'&&values.get('identity.country')==='US'?String(values.get('drivers_license_state')||''):'',
-    minimum_salary_currency:values.get('minimum_salary_currency')||'USD',veteran:values.get('veteran'),veteran_service:values.get('veteran_service')||'unknown',
-    race:String(values.get('race')||'').trim(),ethnicity:String(values.get('ethnicity')||'').trim(),hispanic:values.get('hispanic'),gender:String(values.get('gender')||'').trim(),
     minimum_salary:String(values.get('minimum_salary')||'').replace(/[,\s$]/g,'').replace(/^0+/,'')};
   result.confirmed=values.has('confirmed');
   return result;
@@ -269,7 +265,10 @@ async function saveProfile(form,root) {
     const submitted=readForm(form),payload={...submitted};draft=submitted;
     payload.preferences={...submitted.preferences,relative_companies:[...new Set(submitted.preferences.relative_companies.filter(Boolean))]};
     for(const section of Object.keys(sections))payload[section]=filledRows(section,payload[section]);
-    const saved=await persistProfile(payload);await refresh();
+    const saved=await api('profile',payload);
+    // The service answers with the profile as saved; a poll answered earlier must not put an older one back.
+    if(saved.revision>=(state.data.profile?.revision??0))state.data.profile=saved;
+    await refresh();
     const current=form.isConnected?readForm(form):draft;
     if(JSON.stringify(current)!==JSON.stringify(submitted)){
       draft=current;toast('Profile saved. Your newer edits are still unsaved.');return;
@@ -278,11 +277,4 @@ async function saveProfile(form,root) {
     if(root.isConnected&&state.view==='profile')renderProfile(root);
     toast(saved.confirmed?'Profile confirmed and saved.':'Changes saved. Confirm your profile when ready to prepare applications.');
   });
-}
-
-// The service answers with the profile as saved; a poll answered earlier must not put an older one back.
-async function persistProfile(payload) {
-  const saved=await api('profile',payload);
-  if(saved.revision>=(state.data.profile?.revision??0))state.data.profile=saved;
-  return saved;
 }

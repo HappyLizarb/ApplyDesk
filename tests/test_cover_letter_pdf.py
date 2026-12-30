@@ -221,7 +221,7 @@ class RenderedLetterTests(HubFixture):
         preview = self.w.docs.preview(record["id"])
         self.assertEqual((preview["image_paths"], len(record["image_paths"])), (record["image_paths"], 1))
         self.assertTrue(self.w.docs.asset_bytes(record["image_paths"][0])[1].startswith(b"\x89PNG"))
-        listed = {item["id"]: item for item in self.w.state()["documents"]}
+        listed = {item["id"]: item for item in self.w.state()["uploads"]}
         self.assertIn(record["id"], listed)  # Where the window finds it.
         # The window asks every few seconds, so a file's text stays out of its state; the preview reads it.
         self.assertFalse({"text", "blocks", "letter_text"} & set().union(*listed.values()))
@@ -271,7 +271,7 @@ class WindowLetterTests(AgentServerFixture):
         saved = reply["result"]
         self.assertEqual((status, set(saved), saved["filename"]), (200, {"document_id", "filename", "path", "sha256"}, "Alex Test Cover Letter.pdf"))
 
-        status, shown = self.window("GET", f"/api/document?id={saved['document_id']}&preview=1")
+        status, shown = self.window("GET", f"/api/document?id={saved['document_id']}")
         self.assertEqual((status, shown["kind"], shown["title"], len(shown["image_paths"])), (200, "document", "Alex Test Cover Letter", 1))
         status, pdf = self.window("GET", "/asset/" + shown["pdf_path"])
         self.assertEqual(status, 200)
@@ -282,7 +282,7 @@ class WindowLetterTests(AgentServerFixture):
         state = self.window("GET", "/api/state")[1]
         (row,) = state["jobs"]
         self.assertEqual((row["cover_id"], row["cover_state"]), (saved["document_id"], "generated"))
-        self.assertEqual([item["id"] for item in state["documents"] if item["kind"] == "document"], [saved["document_id"]])
+        self.assertEqual([item["id"] for item in state["uploads"] if item["kind"] == "document"], [saved["document_id"]])
         for private in (str(self.root), str(self.root.resolve())):  # The staged path is for the agent alone.
             self.assertNotIn(private, json.dumps(state))
 

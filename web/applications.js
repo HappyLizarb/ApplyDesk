@@ -181,7 +181,7 @@ function descriptionSections(job) {
 function jobDetails(id) {
   const job=state.data.jobs.find(item=>item.id===id);
   if(!job)return;
-  const issues=[...new Set([...(job.exceptions||[]),...(job.recommendation_source?.issues||[])])].map(issue=>`<div class="notice warning">${h(issue)}</div>`).join('');
+  const issues=[...new Set([...(job.exceptions||[]),...(job.recommendation_source?.issues||[])])].map(issue=>`<div class="notice">${h(issue)}</div>`).join('');
   const body=`<div class="modal-body"><div class="actions">${statusControl(job)}<a href="${h(job.url)}" target="_blank" rel="noreferrer">Job description ↗</a></div>${applicationResume(job)}${issues}${descriptionSections(job)}</div>`;
   const footer=`<button id="copy-apply" class="primary" ${job.status==='submitted'||job.manual_status==='submitted'?'disabled':''}>Copy apply request</button>`;
   const dialog=modal(job.title,body,footer,'job-detail-dialog');

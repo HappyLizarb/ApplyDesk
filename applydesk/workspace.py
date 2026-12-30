@@ -55,9 +55,7 @@ class Workspace:
                 "jobs": [accounts.display(job) for job in self.store.all("job") if not job.get("removed_at")],
                 "employer_accounts": accounts.listing(),
                 "mailbox": self.mailbox.status(), "has_writing_style": bool(read_style(self)),
-                "documents": [_without_text(record) for record in self.docs.manifest.values() if record["kind"] in {"document", "resume"}],
-                "uploads": [{key: record.get(key) for key in ("id", "kind", "filename", "title")}
-                            for record in self.docs.manifest.values() if record["kind"] != "document"],
+                "uploads": [{key: record.get(key) for key in ("id", "kind", "filename", "title")} for record in self.docs.manifest.values()],
                 "resumes": [_without_text(record) for record in self.resumes.list()],
                 "run_open": bool(self.agent.runs.open_run()),
                 "tasks": [{**task, "result": _without_text(task["result"])} if "result" in task else task for task in tasks]}

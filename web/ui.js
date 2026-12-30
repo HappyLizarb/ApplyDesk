@@ -83,7 +83,6 @@ export function showDialogError(button,message) {
 export function modal(title, body, footer='', className='') {
   const dialog=document.querySelector('#modal');
   if (dialog.open) dialog.close();
-  dialog.oncancel=null;
   dialog.className=className;
   dialog.setAttribute('aria-labelledby','modal-title');
   dialog.innerHTML=`<div class="modal-head"><h2 id="modal-title">${h(title)}</h2><button class="close" aria-label="Close dialog">×</button></div>${body}${footer ? `<div class="modal-foot">${footer}</div>`:''}`;

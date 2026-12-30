@@ -45,8 +45,6 @@ function draw() {
   bindConnections(form);
 }
 
-const redraw=async()=>{await refresh();draw();};
-
 // A slow request may finish after the user opened another dialog; that one stays open.
 const closeOwn=(dialog,control)=>{if(control.isConnected)dialog.close();};
 
@@ -116,7 +114,7 @@ function showMailbox() {
 
 // ApplyDesk forgets the mailbox at once; a sign-in window that is still open can no longer connect it.
 const disconnect=(dialog,button)=>busy(button,async()=>{
-  await api('mailbox/disconnect',{});unfinished=false;closeOwn(dialog,button);await redraw();toast('Email disconnected.');
+  await api('mailbox/disconnect',{});unfinished=false;closeOwn(dialog,button);await refresh();toast('Email disconnected.');
 });
 
 // Escape closes the dialog, so unsaved text is kept until it is saved or the page reloads.
@@ -135,7 +133,7 @@ async function editWritingStyle() {
       const sent=field.value;
       await api('writing-style',{text:sent});
       if(unsavedStyle===sent)unsavedStyle=null;
-      closeOwn(dialog,form);await redraw();toast('Writing style saved.');
+      closeOwn(dialog,form);await refresh();toast('Writing style saved.');
     });
   };
 }

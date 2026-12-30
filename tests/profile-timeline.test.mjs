@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {displayDate,storedDate,experienceDuration,timelineRow,updateEntryDurations}
+import {displayDate,storedDate,experienceDuration,timelineRow,updateEntryDurations,educationMarkup}
   from '../web/profile-timeline.js';
 
 // The visible month labels must save back to the same explicit calendar month.
@@ -62,8 +62,8 @@ test('experience row exposes all editable fields in the requested order',()=>{
 
 // School details retain the requested row order, optional GPA, and explicit month/year choices.
 test('education uses school, degree/field/GPA, month-year dates and two-row coursework',()=>{
-  const html=timelineRow('education',{institution:'Example University',degree:'BSc',field:'Engineering',
-    gpa:'91',gpa_scale:'100',start:'2023-08',end:'2027',coursework:'Circuit Design\nDigital Systems'},0);
+  const html=educationMarkup([{institution:'Example University',degree:'BSc',field:'Engineering',
+    gpa:'91',gpa_scale:'100',start:'2023-08',end:'2027',coursework:'Circuit Design\nDigital Systems'}]);
   const fields=['institution','degree','field','gpa','gpa_scale','start.month','start.year','end.month','end.year','coursework'];
   const positions=fields.map(key=>html.indexOf(`name="education.0.${key}"`));
   assert.ok(positions.every((position,index)=>position>=0&&(!index||position>positions[index-1])));
