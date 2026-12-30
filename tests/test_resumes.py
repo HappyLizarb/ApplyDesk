@@ -21,8 +21,10 @@ def resume_upload(filename="Resume.pdf", content=None, **details):
 
 
 class ResumeTests(EmptyWorkspace):
+    real_previews = False
+
     def upload(self, filename="Resume.pdf", content=None):
-        """Run the real import and renderer with synthetic documents."""
+        """Run the real import with synthetic documents; only the page images are stand-ins."""
         return self.w.import_file(resume_upload(filename, content))
 
     def details(self, document, role="", years="", levels=()):
@@ -133,6 +135,8 @@ class ResumeTests(EmptyWorkspace):
 
 class ReplacedResumeTests(HubFixture):
     """Replace puts a newly uploaded file in a resume's place."""
+
+    real_previews = False
 
     def replace(self, identity="resume", content=None):
         """Upload a file over the named resume, as Replace in the window does."""

@@ -22,6 +22,8 @@ UPLOAD_HOOK = Path(__file__).resolve().parent.parent / "agent/.claude/hooks/brow
 class LetterFixture(HubFixture):
     """Jobs on separate sites at separate companies, so several can be submitted in one test."""
 
+    real_previews = False
+
     job_count = 0
 
     def setUp(self):

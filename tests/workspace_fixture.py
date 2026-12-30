@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from applydesk.workspace import Workspace
 from test_employer_accounts import MemorySecrets
@@ -23,11 +24,24 @@ def stored_document(service, identity, kind):
     return service._save(record)
 
 
+def synthetic_pages(source, directory, *, page_count=None):
+    """Stand in for the page renderer, which takes half a second a file, where a test is not about previews."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "page-1.png").write_bytes(b"synthetic PNG page")
+    return [directory / "page-1.png"]
+
+
 class EmptyWorkspace(unittest.TestCase):
+    real_previews = True  # False where a class imports files and checks nothing about their page images.
+
     def setUp(self):
         """A private temporary workspace with nothing saved and in-memory secrets."""
         self.temp = tempfile.TemporaryDirectory()
         self.w = Workspace(Path(self.temp.name), secrets=MemorySecrets())
+        if not self.real_previews:
+            renderer = patch("applydesk.documents.render_pdf", synthetic_pages)
+            renderer.start()
+            self.addCleanup(renderer.stop)
 
     def tearDown(self):
         """Release the database before deleting the isolated fixture."""
