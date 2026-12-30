@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import sqlite3
 import threading
 import time
 import unittest
@@ -486,6 +487,25 @@ class SavedSignInTests(EmptyWorkspace):
         self.assertEqual(self.google.calls[-1]["form"], {"token": REFRESH})  # Google is asked to withdraw what it just granted.
         self.assertEqual(self.w.mailbox.status(), {"connected": False, "address": "", "google_ready": True, "expired": False})
         self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
+
+    def test_a_sign_in_that_the_database_refuses_is_withdrawn_as_well(self):
+        """SQLite reports a full disk with an error of its own kind, which is no OSError."""
+        first, withdrawn, put = threading.Event(), threading.Event(), self.w.store.put
+        self.google.during["revoke"] = first.set
+        self.w.mailbox.disconnect({})
+        self.assertTrue(first.wait(5))
+
+        def full(kind, *record):
+            if kind == "mailbox":
+                raise sqlite3.OperationalError("database or disk is full")
+            return put(kind, *record)
+        self.google.during["revoke"] = withdrawn.set
+        with patch.object(self.w.store, "put", side_effect=full):
+            page = sign_in(self.w.mailbox)
+        self.assertEqual(page[1], False)
+        self.assertIn("could not save the sign-in", page[0])
+        self.assertTrue(withdrawn.wait(5))
+        self.assertFalse(self.w.mailbox.status()["connected"])
 
 
 class Reply(io.BytesIO):

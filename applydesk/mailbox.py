@@ -1,6 +1,7 @@
 """A read-only connection to the user's Gmail, used only to read the mail that arrives during a job in progress."""
 
 import hmac
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -148,7 +149,7 @@ class Mailbox:
                 self.w.store.put("mailbox", "main", {"address": address, "connected_at": now()})
                 self.expired, self.access = False, None
                 return None
-            except OSError:  # As when the data folder is read-only or the disk is full.
+            except (OSError, sqlite3.Error):  # As when the data folder is read-only or the disk is full.
                 pass
         # Nothing here can use what Google just granted, so Google is asked to withdraw it.
         threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
