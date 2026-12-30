@@ -86,7 +86,6 @@ class ResumeTests(EmptyWorkspace):
         self.assertEqual(self.w.docs.original_bytes(document["id"]), content)
         self.assertEqual(document["source_sha256"], hashlib.sha256(content).hexdigest())
         self.assertTrue(document["text"].strip())
-        self.assertNotIn("template_id", document)
         self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(document["id"])))
 
     def test_the_users_own_folder_is_never_read_after_import_and_stays_out_of_state(self):

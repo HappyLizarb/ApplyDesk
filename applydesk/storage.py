@@ -60,8 +60,7 @@ class Store:
     def delete(self, kind, record_id):
         """Remove one identified record without discarding unrelated cached results."""
         with self.lock, self.db:
-            cursor = self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, record_id))
-            return cursor.rowcount
+            self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, record_id))
 
     def job(self, record_id, *, event=None, **changes):
         """Save a job change and its optional progress message in the same write."""

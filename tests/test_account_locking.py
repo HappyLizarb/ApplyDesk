@@ -6,7 +6,7 @@ from test_employer_accounts import EmployerAccountFixture
 
 class AccountLockingTests(EmployerAccountFixture):
 
-    def test_keychain_failure_does_not_allow_another_signup_attempt(self):
+    def test_a_password_that_cannot_be_saved_does_not_allow_another_signup_attempt(self):
         self.secrets.fail_write = True
         with self.assertRaises(RuntimeError):
             self.accounts.credentials(self.first, self.origin, self.realm, "create_account")
