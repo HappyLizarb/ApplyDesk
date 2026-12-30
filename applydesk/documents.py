@@ -137,11 +137,6 @@ class DocumentService:
             self.get(identity)
             return remove_unused(self, identity)
 
-    def list_documents(self):
-        # Resumes and generated documents; a transcript is listed with its school instead.
-        with self.lock:
-            return deepcopy([record for record in self.manifest.values() if record["kind"] in {"document", "resume"}])
-
     def original_bytes(self, identity):
         """Return a saved file exactly as it was imported; bytes that no longer match are refused, never used."""
         return self._original(self.get(identity))

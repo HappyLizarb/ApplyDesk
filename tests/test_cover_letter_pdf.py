@@ -172,7 +172,7 @@ class LetterStorageTests(unittest.TestCase):
         self.assertEqual(self.service.asset_bytes(record["pdf_path"]), ("letter.pdf", pdf))
         self.assertEqual(record["sha256"], hashlib.sha256(pdf).hexdigest())
         reopened = DocumentService(self.service.root)
-        self.assertEqual(reopened.list_documents(), [record])
+        self.assertEqual(reopened.manifest, {record["id"]: record})
         self.assertTrue(reopened.verified_upload(reopened.get(record["id"])))
         files = {str(f.relative_to(reopened.root)) for f in (reopened.root / record["id"]).rglob("*") if f.is_file()}
         self.assertEqual(files, {record["pdf_path"], *record["image_paths"]})

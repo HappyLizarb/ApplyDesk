@@ -440,7 +440,8 @@ class SavedSignInTests(EmptyWorkspace):
         with self.assertRaisesRegex(ValueError, "sign-in has expired"):
             self.look()
         self.assertEqual(self.w.store.get("mailbox", "main"), record)
-        again = Mailbox(self.w, http=self.google)  # As the next launch builds it.
+        again = Mailbox(self.w)  # As the next launch builds it.
+        again.http = self.google
         look = lambda: again.recent_mail(datetime.now(timezone.utc))["messages"]
         self.assertEqual(again.status(), {"connected": True, "address": ADDRESS, "google_ready": True, "expired": True})
         self.google.answers = {"refresh": OSError("synthetic")}

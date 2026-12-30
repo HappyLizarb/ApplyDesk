@@ -67,7 +67,7 @@ class ResumeLibrary:
                 self.w.flag_filled_forms("Your resume preferences changed after this form was filled. Check the attached resume.")
             return current
 
-    def selected(self, document_id, expected_sha256=None, *, with_bytes=False):
+    def selected(self, document_id, expected_sha256):
         """An explicitly named upload must remain active and match the run's original bytes."""
         with self.w.lock:
             _, row = self._entry(document_id)
@@ -75,6 +75,6 @@ class ResumeLibrary:
             if not record or record["id"] != document_id or record["kind"] != "resume":
                 raise ValueError("The selected resume is no longer available in Profile. Choose a current upload.")
             source = self.w.docs.verified_upload(record)
-            if expected_sha256 is not None and record["source_sha256"] != expected_sha256:
+            if record["source_sha256"] != expected_sha256:
                 raise ValueError("The selected resume changed since this run was agreed. " + REPLACE_IN_PROFILE)
-            return (record, source) if with_bytes else record
+            return record, source

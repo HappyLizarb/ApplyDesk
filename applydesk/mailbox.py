@@ -52,9 +52,9 @@ class _Late(ValueError):
 class Mailbox:
     """One Gmail mailbox, read with Google's permission to read only; nothing read from it is saved on this Mac."""
 
-    def __init__(self, workspace, http=None):
+    def __init__(self, workspace):
         self.w = workspace
-        self.http = http or google_login.call
+        self.http = google_login.call
         self.lock = threading.Lock()  # Guards the saved mailbox, its token and the sign-in under way; never held during network calls.
         self.changes = 0
         self.pending = None  # The one sign-in whose answer from Google is still accepted.

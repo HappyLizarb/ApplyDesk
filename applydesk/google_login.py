@@ -63,7 +63,7 @@ def client(workspace):
     return (identity, secret) if secret else None
 
 
-def consent_address(identity, redirect_uri, login_hint=""):
+def consent_address(identity, redirect_uri, login_hint):
     """Google's consent page for reading mail, as (address, state, verifier).
 
     The state shows that an answer belongs to this request. The verifier, of which Google sees only a hash here,

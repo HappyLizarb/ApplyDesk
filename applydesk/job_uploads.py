@@ -29,7 +29,7 @@ def stage_resume(workspace, run, staging, resume_id):
     """Stage the selected original only if it still matches the resume approved for this run."""
     if resume_id not in run["resume_hashes"]:
         raise ValueError("Choose a resume listed in workspace_overview when the run started.")
-    record, source = workspace.resumes.selected(resume_id, run["resume_hashes"][resume_id], with_bytes=True)
+    record, source = workspace.resumes.selected(resume_id, run["resume_hashes"][resume_id])
     path = staging.stage(resume_id, record["filename"], source)
     return {"document_id": resume_id, "filename": Path(path).name, "category": record["category"],
             "path": path, "sha256": record["source_sha256"]}

@@ -64,7 +64,7 @@ class CoverLetterToolTests(LetterFixture):
         self.assertIn("Dear Company 0 team,", self.call("read_document", {"document_id": second["document_id"]})["text"])
         with self.assertRaisesRegex(ValueError, "not found"):
             self.call("read_document", {"document_id": first["document_id"]})
-        self.assertEqual(len(self.w.docs.list_documents()), 2)  # The resume and the one letter.
+        self.assertEqual(len(self.w.docs.manifest), 2)  # The resume and the one letter.
 
     def test_rejects_invalid_arguments_before_writing_any_document(self):
         """A caller may supply only a complete, bounded letter for a specific job."""
@@ -109,7 +109,7 @@ class CoverLetterToolTests(LetterFixture):
                 self.letter(run, self.jobs[0])
         save.assert_not_called()
         self.assertEqual((self.row(self.jobs[0])["cover_id"], self.row(self.jobs[0])["cover_state"]), (None, "not_checked"))
-        self.assertEqual([record["id"] for record in self.w.docs.list_documents()], ["resume"])
+        self.assertEqual(list(self.w.docs.manifest), ["resume"])
 
     def test_a_renderer_failure_is_reported_without_file_paths_and_leaves_nothing_behind(self):
         run = self.start()
@@ -125,7 +125,7 @@ class CoverLetterToolTests(LetterFixture):
         with patch.object(self.w.staging, "stage", side_effect=RuntimeError("ApplyDesk's upload folder is a link.")):
             with self.assertRaisesRegex(RuntimeError, "upload folder is a link"):
                 self.letter(run, self.jobs[0])
-        self.assertEqual([record["id"] for record in self.w.docs.list_documents()], ["resume"])
+        self.assertEqual(list(self.w.docs.manifest), ["resume"])
         self.assertEqual((self.row(self.jobs[0])["cover_id"], self.saved_run(run)["in_progress"][self.jobs[0]]["upload_hashes"]), (None, hashes))
         self.assertEqual(self.letter(run, self.jobs[0])["filename"], "Alex Test Cover Letter.pdf")  # The next try is unaffected.
 

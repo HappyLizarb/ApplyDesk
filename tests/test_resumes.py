@@ -97,7 +97,7 @@ class ResumeTests(EmptyWorkspace):
         record = self.upload(source.name, source.read_bytes())  # The browser hands over a name and bytes, never a folder.
         shutil.rmtree(chosen)
         self.assertEqual(record["filename"], "Jane Example — Resume.PDF")
-        self.assertEqual(self.w.resumes.selected(record["id"], record["source_sha256"])["id"], record["id"])
+        self.assertEqual(self.w.resumes.selected(record["id"], record["source_sha256"])[0]["id"], record["id"])
         self.assertEqual(self.w.docs.asset_bytes(record["source_path"]), ("original.pdf", data))
         state = json.dumps(self.w.state(), default=str)
         for private in (str(chosen), str(Path(self.temp.name).resolve())):
@@ -114,7 +114,7 @@ class ResumeTests(EmptyWorkspace):
         document = self.upload()
         self.w.docs.asset(document["source_path"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed"):
-            self.w.resumes.selected(document["id"])
+            self.w.resumes.selected(document["id"], document["source_sha256"])
         with self.assertRaisesRegex(ValueError, "resume changed"):
             self.w.docs.original_bytes(document["id"])
 

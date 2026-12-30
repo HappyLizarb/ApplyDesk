@@ -113,7 +113,7 @@ class DocumentTests(unittest.TestCase):
     def test_saved_files_are_readable_and_hashes_detect_tampering_after_restart(self):
         letter = saved_letter(self.service, "example-job")
         reopened = DocumentService(self.service.root)
-        self.assertEqual(reopened.list_documents(), [letter])
+        self.assertEqual(reopened.manifest, {letter["id"]: letter})
         self.assertEqual(reopened.get(letter["id"])["job_id"], "example-job")
         self.assertTrue(reopened.verified_upload(reopened.get(letter["id"])))
         self.assertEqual(reopened.verified_upload(letter), reopened.asset(letter["pdf_path"]).read_bytes())
