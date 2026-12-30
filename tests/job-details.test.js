@@ -27,6 +27,8 @@ const salaries = [
   ['Pay: $40 per hour - $50/hr', '$40–$50/hr'],
   ['Pay: $20/hr - $50,000 per year', '$20/hr–$50,000/yr'],
   ['Pay: $900–1k per week', '$900–$1,000/wk'],
+  ['年収 800〜1,200万円', '¥8,000,000–¥12,000,000/yr'],
+  ['Salary: $900–1,000k per year', '$900,000–$1,000,000/yr'],
   ['Pay: $20/hr or $50,000/yr', '$20/hr\n$50,000/yr'],
   ['Annual salary: $80,000 in California; $95,000 in New York.', '$80,000/yr\n$95,000'],
   ['Annual Compensation Range\n\n$80,000–$105,000', '$80,000–$105,000/yr'],

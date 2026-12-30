@@ -76,7 +76,7 @@ function shortPeriod(written) {
 // Shared shorthand in "$80–100k" applies to both bounds; in "$900–1k" the larger number is already written out.
 function rangeLabel(groups, currency, period) {
   const high = groups.high?.trim(), suffix = high?.match(scaleSuffix)?.[0], written = groups.low.trim();
-  const shared = suffix && /^\d{1,3}(?:\.\d+)?$/.test(written) && !(Number(written) > parseFloat(high));
+  const shared = suffix && /^\d{1,3}(?:\.\d+)?$/.test(written) && !(Number(written) > numberValue(high.match(/^[\d.,'’\s]+/)[0].trim()));
   const first = amountLabel(shared ? written + suffix : written, currency), last = high ? amountLabel(high, currency) : first;
   const [lowPeriod, highPeriod] = [groups.lowPeriod, groups.highPeriod].map(text => text && shortPeriod(text));
   if (lowPeriod && highPeriod && lowPeriod !== highPeriod) return first + lowPeriod + '–' + last + highPeriod;
