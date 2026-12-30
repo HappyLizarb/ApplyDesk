@@ -225,7 +225,9 @@ async function fileEditChecks(page,fixture) {
   const badge=page.locator('[data-profile-confirmation]').first(),row=page.locator('[data-resume="resume"]');
   const role=row.locator('[data-detail-role]'),years=row.locator('[data-detail-years]'),picker=row.locator('.level-picker');
   const city=page.locator('[name="identity.city"]'),last=()=>fixture.writes.at(-1);
-  const written=async count=>{while(fixture.writes.length<count)await page.waitForTimeout(20);};
+  const written=async count=>{
+    for(const end=Date.now()+10000;fixture.writes.length<count;await page.waitForTimeout(20))assert.ok(Date.now()<end,'The details were not saved.');
+  };
   assert.equal(await page.locator('nav [data-view]').count(),3);
   assert.equal(await page.getByRole('button',{name:'Add resume',exact:true}).getAttribute('class'),'quiet profile-add');
   assert.deepEqual(await picker.locator('.level-tag').allTextContents(),['Entry level']);
