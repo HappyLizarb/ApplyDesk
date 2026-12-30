@@ -287,8 +287,12 @@ class SkippedJobTests(HubFixture):
 
 class EndAndRecoveryTests(HubFixture):
     def test_a_run_can_be_ended_from_another_session(self):
+        """A session that died may have left a job in progress, even with its click reserved."""
         run = self.start()
+        self.begin(run, self.jobs[0])
+        self.reserve(run, self.jobs[0])
         self.assertEqual(self.call("end_application_run", {"run_id": run["id"]}, session=uuid.uuid4().hex)["status"], "ended")
+        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "submission_unknown")
 
     def test_restart_interrupts_the_open_run_and_keeps_an_in_flight_click_uncertain(self):
         run = self.start()
