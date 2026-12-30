@@ -256,22 +256,25 @@ async function raceChecks(page,fixture) {
 // The agent can record one answer that this form shows. It appears here and is not undone by the next save.
 async function agentAnswerChecks(page,fixture) {
   const service=page.locator('[name=veteran_service]'),protectedStatus=page.locator('[name=veteran]'),skills=page.locator('[name="skills"]');
-  const record=async answer=>{
+  const record=answer=>{
     const {profile}=fixture.data;
     fixture.data.profile={...profile,revision:profile.revision+1,preferences:{...profile.preferences,veteran_service:answer}};
-    await refresh(page);
   };
-  await record('unknown');await page.reload();
+  record('unknown');await page.reload();
   await skills.fill('Unsaved skill');
-  await record('no');
+  record('no');await refresh(page);
   assert.equal(await service.inputValue(),'no');
   assert.equal(await protectedStatus.isVisible(),false);
   await saveProfile(page);
   assert.equal(fixture.data.profile.preferences.veteran_service,'no');
   assert.deepEqual(fixture.data.profile.skills,['Unsaved skill']);
+  // Also when the page has not looked at the workspace since.
+  record('yes');
+  await saveProfile(page);
+  assert.equal(fixture.data.profile.preferences.veteran_service,'yes');
   // An answer the user is changing at that moment is theirs.
   await service.selectOption('decline');
-  await record('yes');
+  record('no');await refresh(page);
   assert.equal(await service.inputValue(),'decline');
 }
 

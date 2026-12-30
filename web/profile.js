@@ -259,7 +259,9 @@ function filledRows(section,rows) {
 // Profile saves are explicit and retain a draft if the local API rejects a field.
 async function saveProfile(form,root) {
   await busy(form.querySelector('[type=submit]'),async()=>{
-    const submitted=readForm(form),payload={...submitted};draft=submitted;
+    const submitted=draft=readForm(form);
+    await refresh();  // What the agent recorded since the last look joins the draft, which is what is about to be saved.
+    const payload={...submitted};
     payload.preferences={...submitted.preferences,relative_companies:[...new Set(submitted.preferences.relative_companies.filter(Boolean))]};
     for(const section of Object.keys(sections))payload[section]=filledRows(section,payload[section]);
     const saved=await api('profile',payload);

@@ -89,8 +89,8 @@ test('save preserves new profile fields, canonical months, and hidden identity f
   const original=sampleProfile();
   form.emit('submit',{preventDefault(){}});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls.map(call=>call.path),['/api/profile','/api/state']);
-  const saved=calls[0].payload;
+  assert.deepEqual(calls.map(call=>call.path),['/api/state','/api/profile','/api/state']);
+  const saved=calls[1].payload;
   for(const section of ['experiences','projects','languages','skills','authorizations'])assert.deepEqual(saved[section],original[section]);
   assert.equal(saved.identity.given_name,'Preserved hidden name');
   assert.equal(saved.identity.postal_code,'00501');
@@ -149,13 +149,13 @@ test('rejected save retains edited values when the profile renders again',async(
   form.fields.get('experiences.0.title').value='New unsaved title';
   form.fields.get('experiences.0.start').value='Spring 2024';
   form.emit('input',{target:{name:'experiences.0.title'}});
-  respond=async()=>({ok:false,data:{error:'Rejected field'}});
+  respond=async path=>path==='/api/profile'?{ok:false,data:{error:'Rejected field'}}:{ok:true,data:structuredClone(server)};
   form.emit('submit',{preventDefault(){}});
   await new Promise(resolve=>setImmediate(resolve));
   renderProfile(root);
   assert.match(root.innerHTML,/value="New unsaved title"/);
   assert.match(root.innerHTML,/value="Spring 2024"/);
-  assert.equal(calls[0].payload.confirmed,false);
+  assert.equal(calls[1].payload.confirmed,false);
   assert.equal(document.querySelector('#toast').textContent,'Rejected field');
 });
 
@@ -169,10 +169,12 @@ test('edits made during a save remain unsaved and survive rerendering',async()=>
   form.fields.get('experiences.0.location').value='New location typed while saving';
   form.fields.get('languages.0.proficiency').value='Professional working proficiency';
   form.emit('input',{target:{name:'experiences.0.location'}});
+  await new Promise(resolve=>setImmediate(resolve));
   acknowledge();
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(calls[0].payload.experiences[0].location,'Remote');
-  assert.equal(calls[0].payload.languages[0].proficiency,'');
+  const saved=calls.find(call=>call.path==='/api/profile').payload;
+  assert.equal(saved.experiences[0].location,'Remote');
+  assert.equal(saved.languages[0].proficiency,'');
   assert.equal(server.profile.confirmed,true);
   renderProfile(root);
   assert.match(root.innerHTML,/value="New location typed while saving"/);
