@@ -92,8 +92,18 @@ export function modal(title, body, footer='', className='') {
   return dialog;
 }
 
+// Every import is the service's one task named import. A second one, begun before this page has read the result of
+// the first, would hand its own file to both.
+let uploading=false;
+export async function upload(...details) {
+  if(uploading)throw new Error('Another task is running. Wait for it to finish first.');
+  uploading=true;
+  try {return await importFile(...details);}
+  finally {uploading=false;}
+}
+
 // Wait for the local import to finish so the profile can display the saved file.
-export async function upload(file,kind,details={}) {
+async function importFile(file,kind,details={}) {
   if (!file?.size || file.size>20*1024*1024 || !/\.pdf$/i.test(file.name)) {
     throw new Error('Upload a nonempty PDF no larger than 20 MB.');
   }

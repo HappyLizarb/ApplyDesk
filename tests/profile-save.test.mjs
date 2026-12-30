@@ -154,6 +154,23 @@ test('a refused resume import shows the reason given',async t=>{
   assert.deepEqual(calls[0],{path:'/api/import',payload:{replace:'earlier',filename:'Resume.pdf',kind:'resume',data:'QUJD'}});
 });
 
+// Every import is the service's one task, so a second file waits until the page has read the result of the first.
+test('a second file is refused until the first one has its own result',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  globalThis.FileReader=class {readAsDataURL() {this.result='data:application/pdf;base64,QUJD';queueMicrotask(()=>this.onload());}};
+  t.after(()=>{delete globalThis.FileReader;});
+  let imports=0;
+  respond=async path=>path!=='/api/import'?{ok:true,data:{...server,tasks:[{id:'import',status:'done',result:{id:'one'}}]}}:
+    ++imports===2?{ok:false,data:{error:'Two files at once.'}}:{ok:true,data:{task:'import'}};
+  const file={name:'Transcript.pdf',size:3},first=upload(file,'transcript',{school_id:'a'});
+  await assert.rejects(upload(file,'transcript',{school_id:'b'}),/Another task is running/);
+  assert.equal(imports,1);
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(700);
+  assert.deepEqual(await first,{id:'one'});
+  await assert.rejects(upload(file,'transcript',{school_id:'b'}),/Two files at once/);  // The page lets it through again.
+});
+
 // A failed save cannot erase the local draft or turn an edit into a confirmed fact.
 test('rejected save retains edited values when the profile renders again',async()=>{
   form.fields.get('experiences.0.title').value='New unsaved title';
