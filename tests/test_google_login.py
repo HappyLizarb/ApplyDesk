@@ -507,6 +507,12 @@ class SavedSignInTests(EmptyWorkspace):
         self.assertIn("could not save the sign-in", page[0])
         self.assertTrue(withdrawn.wait(5))
         self.assertFalse(self.w.mailbox.status()["connected"])
+        self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
+        # A token saved earlier is put back in place of the one just withdrawn.
+        self.w.secrets.set(SECRET, "earlier-token")
+        with patch.object(self.w.store, "put", side_effect=full):
+            sign_in(self.w.mailbox)
+        self.assertEqual(self.w.secrets.values[SECRET], "earlier-token")
 
 
 class Reply(io.BytesIO):

@@ -4,7 +4,7 @@ import hmac
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
@@ -144,13 +144,15 @@ class Mailbox:
         with self.lock:
             if self.changes != pending["change"]:
                 return "The email connection was changed again in the meantime, so this sign-in was not saved."
+            earlier = self.w.secrets.get(SECRET)
             try:
                 self.w.secrets.set(SECRET, token)
                 self.w.store.put("mailbox", "main", {"address": address, "connected_at": now()})
                 self.expired, self.access = False, None
                 return None
             except (OSError, sqlite3.Error):  # As when the data folder is read-only or the disk is full.
-                pass
+                with suppress(OSError, RuntimeError):  # A token that is about to be withdrawn takes no other's place.
+                    self.w.secrets.set(SECRET, earlier) if earlier else self.w.secrets.delete(SECRET)
         # Nothing here can use what Google just granted, so Google is asked to withdraw it.
         threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
         return NOT_SAVED
