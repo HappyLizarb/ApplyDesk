@@ -46,11 +46,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         """URLs, document text, and user input do not belong in console logs."""
 
-    def _headers(self, status, mime, size=0, extra=None):
-        """Prevent cross-origin reads, framing, caching, and script injection."""
+    def _reply(self, status, mime, body=b"", extra=None):
+        """Send one answer; its headers prevent cross-origin reads, framing, caching, and script injection."""
         self.send_response(status)
         self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -60,12 +60,11 @@ class Handler(BaseHTTPRequestHandler):
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
+        self.wfile.write(body)
 
     def _json(self, value, status=200):
         """Encode API responses without interpreting imported content as markup."""
-        body = json.dumps(value).encode()
-        self._headers(status, "application/json; charset=utf-8", len(body))
-        self.wfile.write(body)
+        self._reply(status, "application/json; charset=utf-8", json.dumps(value).encode())
 
     def _local(self):
         """Require the exact loopback Host header, so a renamed host cannot reach the app."""
@@ -95,8 +94,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/start":
             if self._may_start(parse_qs(parsed.query)):
-                self._headers(303, "text/plain", extra={"Location": "/", "Set-Cookie": f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
-                return
+                return self._reply(303, "text/plain", extra={"Location": "/", "Set-Cookie": f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
         # Google's redirect arrives without the cookie, so the single-use state of the sign-in under way stands in for it.
         if parsed.path == "/oauth/google/callback" and self._local():
             result = self.server.workspace.mailbox.google_finish(parse_qs(parsed.query))
@@ -107,9 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             body = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">'
                     '<title>ApplyDesk</title><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"></head>'
                     f'<body><div class="loading">{html.escape(message)}</div>{close}</body></html>').encode()
-            self._headers(200 if result else 403, "text/html; charset=utf-8", len(body))
-            self.wfile.write(body)
-            return
+            return self._reply(200 if result else 403, "text/html; charset=utf-8", body)
         if not self._authorized():
             return self._json({"error": "Open ApplyDesk using its launcher."}, 403)
         try:
@@ -134,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             # Google answers to this launch's own port; the profile's email only saves the user from typing it there.
             address = self.server.workspace.mailbox.google_start(self.server.origin + "/oauth/google/callback",
                                                                  self.server.workspace.profile()["identity"]["email"])
-            return self._headers(302, "text/plain", extra={"Location": address})
+            return self._reply(302, "text/plain", extra={"Location": address})
         if parsed.path.startswith("/asset/"):
             return self._file(*self.server.workspace.docs.asset_bytes(unquote(parsed.path[7:])))
         relative = "index.html" if parsed.path == "/" else unquote(parsed.path).lstrip("/")
@@ -145,9 +141,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file(self, filename, body):
         """Send the exact bytes already read from an authorized local asset."""
-        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        self._headers(200, mime, len(body))
-        self.wfile.write(body)
+        self._reply(200, mimetypes.guess_type(filename)[0] or "application/octet-stream", body)
 
     def _body(self, limit, shape="Expected a JSON object."):
         """Read one bounded JSON object."""

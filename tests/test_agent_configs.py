@@ -120,7 +120,6 @@ class AgentConfigTests(AgentServerFixture):
         result = self.run_client(params, lambda client: client.call_tool("read_profile", {}))
         self.assertFalse(result.is_error)
         self.assertIn("identity", json.loads(result.content[0].text))
-        self.assertTrue(self.workspace.agent.session_id)
 
     def test_other_agents_get_the_same_limits_in_writing(self):
         """Check the shared instructions and client-specific tool restrictions."""

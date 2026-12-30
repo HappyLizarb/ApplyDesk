@@ -24,4 +24,3 @@ def validate_public_source(source):
     digest = hashlib.sha256(source["description"].encode()).hexdigest()
     if len(source["description"]) > MAX_DESCRIPTION or digest != source["description_sha256"]:
         raise ValueError("The saved public description changed. Read the listing again.")
-    return source

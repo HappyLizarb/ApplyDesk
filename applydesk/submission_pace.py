@@ -32,20 +32,13 @@ def overview_pace(workspace, jobs):
             for job_id, name in names.items() if name}
 
 
-def _platform_waits(workspace, names=None):
-    """Compute every platform's wait in one pass, reusing the overview's job-to-platform mapping when available."""
+def _platform_waits(workspace, names):
+    """Every platform's wait, from the submissions of the last few minutes and each job's platform."""
     current, waits = datetime.fromisoformat(now()), {}
     for attempt in workspace.store.all("submission_attempt"):
         elapsed = current - datetime.fromisoformat(attempt["started_at"])
-        if elapsed >= PLATFORM_GAP:
-            continue
-        job_id = attempt["job_id"]
-        if names is None:
-            job = workspace.store.get("job", job_id)
-            name = platform(job) if job else None
-        else:
-            name = names.get(job_id)
-        if name:
+        name = names.get(attempt["job_id"])
+        if name and elapsed < PLATFORM_GAP:
             # A clock moved backwards never makes the wait longer than one gap.
             remaining = min(PLATFORM_GAP, PLATFORM_GAP - elapsed)
             waits[name] = max(waits.get(name, 0), math.ceil(remaining.total_seconds()))
@@ -54,7 +47,8 @@ def _platform_waits(workspace, names=None):
 
 def seconds_until_open(workspace, job):
     """Check the current ledger again at job start and reservation, independent of earlier hints."""
-    return _platform_waits(workspace).get(platform(job), 0)
+    names = {other["id"]: platform(other) for other in workspace.store.all("job")}
+    return _platform_waits(workspace, names).get(platform(job), 0)
 
 
 def require_company_room(workspace, job):

@@ -3,7 +3,7 @@
 import uuid
 
 from workspace_fixture import WorkspaceFixture
-from applydesk.tool_catalog import AGENT_DEFINITIONS, RUN_TOOLS
+from applydesk.tool_catalog import AGENT_DEFINITIONS
 from applydesk.workspace import PROFILE_CHANGED
 
 
@@ -32,9 +32,9 @@ class AgentToolTests(WorkspaceFixture):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.agent.call(self.session, "workspace_overview", data)
 
-    def test_every_run_tool_in_the_catalogue_has_its_handler(self):
-        """A run tool without one would be answered as a document read."""
-        self.assertEqual(set(self.agent.tools.run_tools), set(RUN_TOOLS))
+    def test_every_tool_in_the_catalogue_has_its_handler(self):
+        tools = self.agent.tools
+        self.assertEqual({*tools.run_tools, *tools.unlocked, *tools.locked}, set(AGENT_DEFINITIONS))
         self.assertEqual(list(AGENT_DEFINITIONS)[list(AGENT_DEFINITIONS).index("record_job_outcome") + 1], "write_cover_letter")
         self.assertEqual(AGENT_DEFINITIONS["write_cover_letter"][1], {"run_id": {"type": "string"}, "job_id": {"type": "string"},
                                                                       "text": {"type": "string"}})

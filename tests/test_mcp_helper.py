@@ -39,10 +39,11 @@ class McpHelperTests(AgentServerFixture):
         self.assertIn("full path", result.stderr)
 
     def test_forwards_calls_under_one_helper_session(self):
-        result = self.run_client(build_server(self.connection), lambda client: client.call_tool("workspace_overview", {}))
+        with patch.object(self.workspace.agent, "call", wraps=self.workspace.agent.call) as call:
+            result = self.run_client(build_server(self.connection), lambda client: client.call_tool("workspace_overview", {}))
+        call.assert_called_once_with(self.connection.session_id, "workspace_overview", {})
         self.assertFalse(result.is_error)
         self.assertEqual(set(json.loads(result.content[0].text)), {"jobs", "documents", "application_runs", "open_run"})
-        self.assertEqual(self.workspace.agent.session_id, self.connection.session_id)
 
     def test_app_refusals_and_unknown_tools_become_tool_errors(self):
         agreement = {"facts": [{"text": "Yes", "kind": "application_agreement", "basis": "Guess"}], "retract_ids": []}

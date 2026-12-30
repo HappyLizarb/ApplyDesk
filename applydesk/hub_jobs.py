@@ -159,11 +159,9 @@ class HubJobs:
     def reserve(self, session_id, data):
         """Reserve this listing's one submission within the run's count, right before clicking Submit."""
         with self.runs.lock:
-            run, job = self.in_progress(session_id, data)
+            run, job = self.in_progress(session_id, data, reserved_error=RESERVED)
             if run["mode"] != "submit":
                 raise ValueError("This is a fill-only run. Leave the form for the user and record outcome filled.")
-            if job["status"] == "submitting":
-                raise ValueError(RESERVED)
             if self._uncounted(run) < len(run["in_progress"]):  # One click at a time: its result is recorded before the next.
                 raise ValueError(RESERVED_ELSEWHERE)
             self._require_current_answers(run, job)

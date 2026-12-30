@@ -1,16 +1,18 @@
 """Run the agent's MCP tool calls against the workspace; unknown tools and malformed arguments fail closed."""
 
+from functools import partial
+from importlib import resources
+
 from .agent_contract import object_fields, string
 from .agent_facts import record_facts
 from .applicant_access import ApplicantAccess
-from .application_rules import read_rules
 from .documents import is_pdf_upload
 from .job_saving import save_listing
 from .profile import model_profile
 from .public_source import listing
 from .run_records import run_report
 from .submission_pace import overview_pace
-from .tool_catalog import AGENT_DEFINITIONS
+from .tool_catalog import AGENT_DEFINITIONS, RULE_TOPICS
 from .writing_style import style_for_agent
 
 RECENT_RUNS = 10
@@ -69,6 +71,15 @@ def job_record(workspace, job_id):
             "url": url, "description": description, "open_questions": job.get("exceptions", [])}
 
 
+def read_rules(data):
+    """Return one topic of the application rules with the list of all topics."""
+    topic = data["topic"]
+    if topic not in RULE_TOPICS:
+        raise ValueError("Choose a topic: " + ", ".join(RULE_TOPICS))
+    text = resources.files("applydesk").joinpath("rules", topic + ".md").read_text(encoding="utf-8")
+    return {"topic": topic, "rules": text, "topics": RULE_TOPICS}
+
+
 class AgentTools:
     """Dispatch the agent's tool calls; unknown tools and malformed arguments fail closed."""
 
@@ -83,6 +94,13 @@ class AgentTools:
                           "reserve_submission": self.runs.jobs.reserve, "record_submission": self.runs.jobs.record_submission,
                           "employer_account": access.account, "record_account_outcome": access.record_account_outcome,
                           "recent_mail": access.recent_mail, "disciplinary_answer": access.discipline}
+        # Tools outside any run, by their arguments alone. The first ones take their own locks, or none.
+        self.unlocked = {"application_rules": read_rules, "save_job": partial(save_listing, self.w),
+                         "record_facts": partial(record_facts, self.w)}
+        self.locked = {"workspace_overview": lambda _: self.overview(), "read_profile": lambda _: model_profile(self.w.profile()),
+                       "read_job": lambda data: job_record(self.w, string(data["job_id"], 100)),
+                       "writing_style": lambda _: style_for_agent(self.w),
+                       "read_document": lambda data: document_record(self.w, string(data["document_id"], 100))}
 
     def call(self, session_id, name, data):
         """Check the tool name and exact argument set before running its handler."""
@@ -91,26 +109,10 @@ class AgentTools:
         object_fields(data, AGENT_DEFINITIONS[name][1])
         if name in self.run_tools:
             return self.run_tools[name](session_id, data)
-        return self._hub_tool(name, data)
-
-    def _hub_tool(self, name, data):
-        """Tools that read the workspace or add to it outside any run."""
-        if name == "application_rules":
-            return read_rules(data)
-        if name == "save_job":
-            return save_listing(self.w, data)
-        if name == "record_facts":
-            return record_facts(self.w, data)
+        if name in self.unlocked:
+            return self.unlocked[name](data)
         with self.w.lock:
-            if name == "workspace_overview":
-                return self.overview()
-            if name == "read_profile":
-                return model_profile(self.w.profile())
-            if name == "read_job":
-                return job_record(self.w, string(data["job_id"], 100))
-            if name == "writing_style":
-                return style_for_agent(self.w)
-            return document_record(self.w, string(data["document_id"], 100))
+            return self.locked[name](data)
 
     def overview(self):
         """Add the open run and the most recent application runs to the job and document inventory."""

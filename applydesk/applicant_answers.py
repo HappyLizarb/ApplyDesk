@@ -4,10 +4,9 @@ import re
 import unicodedata
 from datetime import date
 
-from .application_policy import expected_base_salary
 from .application_terms import disciplinary_question
 from .discovery import canonical_url
-from .profile import TEST_SCORES
+from .profile_fields import SALARY_CURRENCIES, TEST_SCORES
 from .public_source import validate_public_source
 
 DISCIPLINE_ID = "preferences.disciplinary_action"  # The saved fact released only for a matching form question.
@@ -75,6 +74,21 @@ def _referral(profile, company, name):
         return f"Referred by an employee of {company}: no."
     details = [f"{label}: {row[key]}" for key, label in (("referrer", "referrer"), ("email", "referrer's email")) if row.get(key)]
     return f"Referred by an employee of {company}: yes. " + ("; ".join(details) or "The referrer's name is not saved") + "."
+
+
+def expected_base_salary(minimum, currency):
+    """How to answer expected pay: the posted top amount, else the minimum the user saved in Profile."""
+    if minimum:
+        yearly = int(minimum)
+        unlisted = (f"use the user's minimum desired salary, {yearly:,} {SALARY_CURRENCIES.get(currency, currency)} annually "
+                    f"({yearly / 12:,.2f} monthly or {yearly / 2080:,.2f} hourly at 2,080 hours/year); "
+                    "if the form uses another currency, ask the user")
+    else:
+        unlisted = "ask the user, because no minimum desired salary is saved in Profile"
+    return ("For expected base pay, request the highest posted base amount applicable to this role and location. "
+            "Exclude bonuses, equity, allowances and total compensation. Use the amount and currency from the posting "
+            f"and express it in the form's pay period. If base pay is unlisted, {unlisted}. For a dropdown choose the range "
+            "containing the target. This preference applies only to expected pay, never current or previous pay.")
 
 
 def _test_scores(profile):

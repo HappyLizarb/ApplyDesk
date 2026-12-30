@@ -118,6 +118,5 @@ Python tests cover the service, including the tool server, runs and the submissi
 ```sh
 python -m pip install -e .
 python -m unittest discover -s tests
-npm install
 npm test
 ```

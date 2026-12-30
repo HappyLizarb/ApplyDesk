@@ -15,7 +15,6 @@ dist/
 # Local workspaces, browser profiles, credentials, and imported documents
 .env
 .env.*
-!.env.example
 data/
 workspace/
 preview-data/
