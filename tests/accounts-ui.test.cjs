@@ -7,7 +7,7 @@ async function route(route,fixture) {
   if(!url.pathname.startsWith('/api/account/'))return routeRequest(route,fixture);
   const data=route.request().postDataJSON(),row=fixture.data.employer_accounts.find(item=>item.id===data.id);
   fixture.writes.push({path:url.pathname,data});
-  if(url.pathname==='/api/account/password')return route.fulfill({json:{password:fixture.password}});
+  if(url.pathname==='/api/account/password')return fixture.unreadable?route.fulfill({status:400,json:{error:fixture.unreadable}}):route.fulfill({json:{password:fixture.password}});
   row.account=data.account;if(data.password){row.has_password=true;fixture.password=data.password;}
   return route.fulfill({json:{saved:true}});
 }
@@ -25,6 +25,12 @@ async function accountChecks(page,fixture) {
   await page.waitForFunction(()=>document.querySelector('[data-password]').textContent==='synthetic-<one>');
   await page.getByRole('button',{name:'Edit Example & <Co> account'}).click();
   await page.waitForFunction(()=>document.querySelector('#modal [name=password]').value==='synthetic-<one>');
+  await page.locator('#modal .close').click();
+  // A toast would sit behind the dialog, so a password that cannot be read is reported inside it.
+  fixture.unreadable='Synthetic: the password file cannot be read.';
+  await page.getByRole('button',{name:'Edit Example & <Co> account'}).click();
+  await page.locator('#modal').getByRole('alert').filter({hasText:fixture.unreadable}).waitFor();
+  fixture.unreadable='';
   await page.locator('#modal .close').click();
   await page.getByRole('button',{name:'Edit Second account'}).click();
   await page.locator('#modal [name=password]').fill('synthetic-two');

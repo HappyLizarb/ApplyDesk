@@ -63,7 +63,7 @@ export async function busy(button, action) {
 }
 
 // A toast sits behind an open dialog, so an error from a dialog's own button is shown inside it.
-function showDialogError(button,message) {
+export function showDialogError(button,message) {
   const dialog=document.querySelector('#modal');
   if(!button||!dialog?.open||!dialog.contains(button))return false;
   let note=dialog.querySelector('[data-dialog-error]');
