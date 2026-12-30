@@ -203,6 +203,10 @@ class HttpBoundaryTests(AgentServerFixture):
         runs = self.workspace.agent.runs
         with patch.object(runs, 'quit', wraps=runs.quit) as quit:  # Quit ends the open run as stopped by the user.
             self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
+        # Reading a saved password changes nothing, and the Accounts page asks for each only once.
+        self.workspace.store.put('employer_account', 'one', {'id': 'one', 'secret_key': 'synthetic'})
+        self.workspace.secrets.set('synthetic', 'synthetic-password')
+        self.assertEqual(self.window('POST', '/api/account/password', {'id': 'one'}), (200, {'password': 'synthetic-password'}))
         self.assertTrue(self.workspace.agent.stop.is_set())
         quit.assert_called_once_with()
 

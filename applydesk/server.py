@@ -169,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
         # These take their own locks, so they run without the workspace lock.
         unlocked = {"/api/document/delete": DocumentDeletion(w).delete, "/api/jobs/remove": w.remove_jobs,
                     "/api/mailbox/google/client": w.mailbox.save_client, "/api/mailbox/disconnect": w.mailbox.disconnect,
-                    "/api/job/status": w.store.set_board_status}
+                    "/api/job/status": w.store.set_board_status, "/api/account/password": EmployerAccounts(w).reveal}
         try:
             data = self._body(MAX_BODY)
             if path in unlocked:
@@ -211,8 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {"/api/profile": w.save_profile, "/api/job/add": w.add_job,
                   "/api/import": w.start_import,
                   "/api/resume/details": w.resumes.save_details,
-                  "/api/job/account": accounts.save, "/api/account/password": accounts.reveal,
-                  "/api/account/save": accounts.update,
+                  "/api/job/account": accounts.save, "/api/account/save": accounts.update,
                   "/api/writing-style": lambda data: save_style(w, data), "/api/shutdown": self._shutdown}
         if path not in routes:
             raise ValueError("Unknown action.")
