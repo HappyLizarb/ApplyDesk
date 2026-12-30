@@ -8,11 +8,12 @@ from .account_scope import employer_key, https_origin
 from .agent_contract import string
 from .applicant_answers import disciplinary_answer
 from .employer_accounts import EmployerAccounts
+from .mail_verification import DNS_NAME
 from .sign_in_mail import sender_domain
 from .tool_catalog import ACCOUNT_ACTIONS, ACCOUNT_OUTCOMES
 
 ACCOUNT_RESERVED = "A submission is reserved. Resolve its outcome before any account actions."
-DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")  # A name fit for the job's history.
+DOMAIN = re.compile(DNS_NAME)  # A name fit for the job's history.
 
 
 def _history_line(messages):

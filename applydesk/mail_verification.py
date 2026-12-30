@@ -14,8 +14,7 @@ from email.parser import BytesHeaderParser
 from email.utils import getaddresses
 from urllib.parse import urlsplit
 
-from .sign_in_links import Buttons, message_links
-from .sign_in_mail import clean, header_words, message_parts, readable_text
+from .sign_in_mail import Buttons, clean, header_words, message_links, message_parts, readable_text
 
 MALFORMED = (LookupError, ValueError, AttributeError, TypeError, RecursionError, email.errors.MessageError)
 LEFT_OUT = {"TRASH", "SENT", "DRAFT", "CHAT"}  # Gmail's labels for mail that did not just arrive: deleted, or the user's own.

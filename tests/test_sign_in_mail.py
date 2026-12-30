@@ -4,8 +4,7 @@ import time
 import unittest
 from email.message import EmailMessage
 
-from applydesk.sign_in_links import Buttons
-from applydesk.sign_in_mail import MAX_TEXT, MAX_TYPE, clean, header_words, message_parts, readable_text, sender_domain
+from applydesk.sign_in_mail import MAX_TEXT, MAX_TYPE, Buttons, clean, header_words, message_parts, readable_text, sender_domain
 
 
 def mail(plain=None, html=None, subject="Example Careers"):

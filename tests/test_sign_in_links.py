@@ -2,7 +2,7 @@
 
 import unittest
 
-from applydesk.sign_in_links import MAX_LABEL, Buttons, message_links
+from applydesk.sign_in_mail import MAX_LABEL, Buttons, message_links
 
 SITE = "https://careers.example.test"
 VERIFY = SITE + "/verify-email?token=synthetic"
