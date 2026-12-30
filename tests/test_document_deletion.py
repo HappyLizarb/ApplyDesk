@@ -97,7 +97,7 @@ class DocumentDeletionTests(HubFixture):
             with self.assertRaises(OSError):
                 self.deletion.delete({"document_id": "resume"})
         self.assertEqual(self.w.state()["resumes"][0]["id"], "resume")
-        self.assertTrue(self.w.docs.verify("resume"))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
         self.assertFalse((self.w.docs.root / ".deleting-resume").exists())
 
     def test_partial_byte_cleanup_stays_pending_without_restoring_deleted_reference(self):
@@ -133,7 +133,7 @@ class DocumentDeletionTests(HubFixture):
         directory = self.w.docs.root / "resume"
         directory.rename(self.w.docs.root / ".deleting-resume")
         recovered = DocumentService(self.w.docs.root)
-        self.assertTrue(recovered.verify("resume"))
+        self.assertTrue(recovered.verified_upload(recovered.get("resume")))
         self.assertEqual(recovered.get("resume")["filename"], self.resume["filename"])
         self.assertFalse((self.w.docs.root / ".deleting-resume").exists())
 
@@ -147,7 +147,7 @@ class DocumentDeletionTests(HubFixture):
         with patch.object(self.w.store, "put", side_effect=fail_registry):
             with self.assertRaisesRegex(OSError, "Database write failed"):
                 self.deletion.delete({"document_id": "resume"})
-        self.assertTrue(self.w.docs.verify("resume"))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
         self.assertIn("resume", json.loads(self.w.docs.manifest_path.read_text()))
         self.assertEqual(self.w.state()["resumes"][0]["id"], "resume")
 

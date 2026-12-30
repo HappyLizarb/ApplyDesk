@@ -116,7 +116,7 @@ The background start runs `Start ApplyDesk.command`, which uses `.venv` in the r
 Python tests cover the service, including the tool server, runs and the submission ledger. The interface tests need only Node.js and the Google Chrome in Applications: `tests/chrome.cjs` drives a headless Chrome with its own temporary profile, so there is nothing to install. Run them with `npm test`. The suites use synthetic applicant data.
 
 ```sh
-python -m pip install -e '.[test]'
+python -m pip install -e .
 python -m unittest discover -s tests
 npm install
 npm test

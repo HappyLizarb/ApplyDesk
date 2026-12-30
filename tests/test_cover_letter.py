@@ -242,7 +242,7 @@ class LetterUseTests(LetterFixture):
         self.finish(run, self.jobs[0])
         row = self.row(self.jobs[0])
         self.assertEqual((bool(row["removed_at"]), row["cover_id"], row["cover_state"]), (True, saved["document_id"], "generated"))
-        self.assertTrue(self.w.docs.verify(saved["document_id"]))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(saved["document_id"])))
         self.w.add_job({"url": "https://site0.example.test/jobs/0"})
         self.assertEqual(self.begin(run, self.jobs[0])["cover_letter"]["document_id"], saved["document_id"])
 

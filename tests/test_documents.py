@@ -97,7 +97,7 @@ class DocumentTests(unittest.TestCase):
                 self.assertEqual(record["source_path"], record["id"] + "/original.pdf")
                 previewed = self.service.asset(record["pdf_path"]).read_bytes()
                 self.assertEqual(record["sha256"], hashlib.sha256(previewed).hexdigest())
-                self.assertTrue(self.service.verify(record["id"]))
+                self.assertTrue(self.service.verified_upload(self.service.get(record["id"])))
                 self.assertEqual(self.service.original_bytes(record["id"]), pdf)
         self.assertEqual(self.service.original_bytes(transcript["id"]), pdf)
 
@@ -115,11 +115,11 @@ class DocumentTests(unittest.TestCase):
         reopened = DocumentService(self.service.root)
         self.assertEqual(reopened.list_documents(), [letter])
         self.assertEqual(reopened.get(letter["id"])["job_id"], "example-job")
-        self.assertTrue(reopened.verify(letter["id"]))
+        self.assertTrue(reopened.verified_upload(reopened.get(letter["id"])))
         self.assertEqual(reopened.verified_upload(letter), reopened.asset(letter["pdf_path"]).read_bytes())
         reopened.asset(letter["pdf_path"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed on disk"):
-            reopened.verify(letter["id"])
+            reopened.verified_upload(reopened.get(letter["id"]))
 
     def test_a_missing_preview_page_is_rebuilt_from_the_saved_pdf_without_changing_it(self):
         """Recover a missing page image from the exact saved version, keeping downloads intact."""

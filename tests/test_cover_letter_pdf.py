@@ -173,12 +173,12 @@ class LetterStorageTests(unittest.TestCase):
         self.assertEqual(record["sha256"], hashlib.sha256(pdf).hexdigest())
         reopened = DocumentService(self.service.root)
         self.assertEqual(reopened.list_documents(), [record])
-        self.assertTrue(reopened.verify(record["id"]))
+        self.assertTrue(reopened.verified_upload(reopened.get(record["id"])))
         files = {str(f.relative_to(reopened.root)) for f in (reopened.root / record["id"]).rglob("*") if f.is_file()}
         self.assertEqual(files, {record["pdf_path"], *record["image_paths"]})
         reopened.asset(record["pdf_path"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed on disk"):
-            reopened.verify(record["id"])
+            reopened.verified_upload(reopened.get(record["id"]))
 
 
 class RenderedLetterTests(HubFixture):
@@ -195,7 +195,7 @@ class RenderedLetterTests(HubFixture):
         self.assertEqual(saved["filename"], "Alex Test Cover Letter.pdf")
         record = self.w.docs.get(saved["document_id"])
         self.assertEqual((record["job_id"], record["filename"], record["sha256"]), (job_id, saved["filename"], saved["sha256"]))
-        self.assertTrue(self.w.docs.verify(record["id"]))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(record["id"])))
         pdf = self.w.docs.asset(record["pdf_path"])
         self.assertTrue(pdf.is_relative_to(self.w.docs.root / record["id"]))
         staged = Path(saved["path"])
@@ -209,7 +209,7 @@ class RenderedLetterTests(HubFixture):
         self.assertEqual(row["history"][-1]["message"], "Your agent wrote a cover letter for this application.")
         self.finish(run, job_id, "needs_input", "Which team?")
         self.assertEqual((staged.exists(), self.w.store.get("application_run", run["id"])["in_progress"]), (False, {}))
-        self.assertTrue(self.w.docs.verify(record["id"]))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(record["id"])))
 
     def test_text_and_previews_are_served_only_where_needed(self):
         """The window receives metadata while read_document includes the full extracted letter."""

@@ -87,7 +87,7 @@ class ResumeTests(EmptyWorkspace):
         self.assertEqual(document["source_sha256"], hashlib.sha256(content).hexdigest())
         self.assertTrue(document["text"].strip())
         self.assertNotIn("template_id", document)
-        self.assertTrue(self.w.docs.verify(document["id"]))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(document["id"])))
 
     def test_the_users_own_folder_is_never_read_after_import_and_stays_out_of_state(self):
         chosen = Path(self.temp.name) / "Folder chosen by applicant"
@@ -266,7 +266,7 @@ class ReplacedResumeTests(HubFixture):
                     self.w.import_file(resume_upload(**details))
         self.assertEqual(list(self.w.docs.manifest), ["resume"])
         self.assertEqual([row["id"] for row in self.w.resumes.list()], ["resume"])
-        self.assertTrue(self.w.docs.verify("resume"))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
 
 
 class RunResumeTests(WorkspaceFixture):
@@ -284,7 +284,7 @@ class RunResumeTests(WorkspaceFixture):
         source.write_bytes(b"new version")
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         self.w.docs._save({**self.chosen, "source_sha256": digest, "sha256": digest})
-        self.assertTrue(self.w.docs.verify(self.chosen["id"]))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(self.chosen["id"])))
         with self.assertRaisesRegex(ValueError, "since this run"):
             self.w.resumes.selected(self.chosen["id"], self.choice["sha256"])
 

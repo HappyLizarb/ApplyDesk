@@ -80,11 +80,10 @@ class DocumentDeletion:
             self.w.store.job(job["id"], event=reason, **changes)
 
     def _clear_cached(self, identity):
-        """Discard finished import results that name this file."""
-        for name, task in list(self.w.tasks.items()):
-            result = task.get("result")
-            if task["status"] != "running" and isinstance(result, dict) and identity in {result.get("id"), result.get("document_id")}:
-                self.w.tasks.pop(name)
+        """Discard the finished import's result when it names this file."""
+        task = self.w.tasks.get("import", {})
+        if task.get("status") != "running" and (task.get("result") or {}).get("id") == identity:
+            del self.w.tasks["import"]
 
 
 class DeletionRecoveryError(RuntimeError):
