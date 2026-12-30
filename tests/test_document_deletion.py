@@ -37,6 +37,8 @@ class DocumentDeletionTests(HubFixture):
             job = self.w.store.add_job("https://example.test/" + status)
             self.w.store.job(job["id"], status=status, resume_id="resume")
             jobs[status] = job["id"]
+        sent = self.w.store.add_job("https://example.test/sent")["id"]
+        self.w.store.job(sent, status="manual_review", manual_status="submitted", resume_id="resume")  # The user sent this form.
         self.w.store.remove_jobs([jobs["skipped"]])  # As the agent's skip leaves it.
         self.deletion.delete({"document_id": "resume"})
         self.assertFalse((self.w.docs.root / "resume").exists())
@@ -46,6 +48,8 @@ class DocumentDeletionTests(HubFixture):
                 row = self.w.store.get("job", identity)
                 self.assertEqual((row["status"], row["resume_id"]), ("needs_review" if status == "manual_review" else status, None))
         self.assertIn("Check the filled form", self.w.store.get("job", jobs["manual_review"])["exceptions"][0])
+        row = self.w.store.get("job", sent)
+        self.assertEqual((row["status"], row["resume_id"], row["exceptions"]), ("manual_review", None, []))
 
     def test_deleting_a_cover_letter_resets_its_job_and_flags_a_form_filled_with_it(self):
         """The row goes back to having no letter, and a form the letter was left on needs a check; other rows keep theirs."""

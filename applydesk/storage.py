@@ -20,6 +20,11 @@ def _logged(job, message, at=None):
     return (job.get("history", []) + [{"at": at or now(), "message": message}])[-100:]
 
 
+def filled_form(job):
+    """A form the agent filled that still waits for the user; one the user marked Submitted has been sent as it was."""
+    return job["status"] == "manual_review" and not job.get("removed_at") and job.get("manual_status") != "submitted"
+
+
 class Store:
     """Persist profile, settings, and job records without an ORM."""
 

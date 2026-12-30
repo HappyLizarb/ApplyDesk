@@ -5,6 +5,7 @@ import shutil
 
 from .agent_contract import object_fields, string
 from .profile_fields import detach_transcript
+from .storage import filled_form
 
 
 class DocumentDeletion:
@@ -69,7 +70,7 @@ class DocumentDeletion:
         identity = record["id"]
         reason = "A file was deleted: " + (record.get("filename") or record.get("title") or "document")
         for job in jobs:
-            filled = job["status"] == "manual_review" and not job.get("removed_at")
+            filled = filled_form(job)
             if not self._references(job, identity) and not (profile_changed and filled):
                 continue
             changes = {key: None for key in ("resume_id", "cover_id") if job.get(key) == identity}

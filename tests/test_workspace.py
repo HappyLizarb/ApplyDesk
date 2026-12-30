@@ -51,6 +51,8 @@ class WorkspaceTests(EmptyWorkspace):
             job = self.w.store.add_job(f"https://jobs.example.test/{status}")
             self.w.store.job(job["id"], status=status)
             jobs[status] = job["id"]
+        sent = self.w.store.add_job("https://jobs.example.test/sent")["id"]
+        self.w.store.job(sent, status="manual_review", manual_status="submitted")  # The user sent this form and said so.
         profile["identity"]["phone"] = "+1 415 555 0101"
         saved = self.w.save_profile(profile)
         self.assertEqual(saved["revision"], profile["revision"] + 1)
@@ -58,6 +60,7 @@ class WorkspaceTests(EmptyWorkspace):
             expected = "needs_review" if status == "manual_review" else status
             with self.subTest(status=status):
                 self.assertEqual(self.w.store.get("job", job_id)["status"], expected)
+        self.assertEqual((self.w.store.get("job", sent)["status"], self.w.store.get("job", sent)["exceptions"]), ("manual_review", []))
 
     def test_transcript_change_flags_filled_forms_and_revision(self):
         # A form filled with the earlier transcript needs a check, without repeating renderer tests.
@@ -200,13 +203,13 @@ class HttpBoundaryTests(AgentServerFixture):
         reply = self.window('POST', '/api/profile', {**original, 'skills': ['Python']})
         self.assertEqual(reply, (400, {'error': 'A task is running. Wait before changing the workspace.'}))
         self.assertEqual(self.workspace.profile(), original)
-        runs = self.workspace.agent.runs
-        with patch.object(runs, 'quit', wraps=runs.quit) as quit:  # Quit ends the open run as stopped by the user.
-            self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
         # Reading a saved password changes nothing, and the Accounts page asks for each only once.
         self.workspace.store.put('employer_account', 'one', {'id': 'one', 'secret_key': 'synthetic'})
         self.workspace.secrets.set('synthetic', 'synthetic-password')
         self.assertEqual(self.window('POST', '/api/account/password', {'id': 'one'}), (200, {'password': 'synthetic-password'}))
+        runs = self.workspace.agent.runs
+        with patch.object(runs, 'quit', wraps=runs.quit) as quit:  # Quit ends the open run as stopped by the user.
+            self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
         self.assertTrue(self.workspace.agent.stop.is_set())
         quit.assert_called_once_with()
 

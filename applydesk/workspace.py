@@ -14,7 +14,7 @@ from .mailbox import Mailbox
 from .profile import profile_with_defaults, validate_profile, with_roles
 from .agent_engine import AgentEngine
 from .resumes import ResumeLibrary
-from .storage import Store
+from .storage import Store, filled_form
 from .upload_staging import UploadStaging
 from .writing_style import read_style
 
@@ -74,7 +74,7 @@ class Workspace:
     def flag_filled_forms(self, message=PROFILE_CHANGED):
         """Move filled forms to Needs input; other rows read the current profile when the agent next begins them."""
         for job in self.store.all("job"):
-            if job["status"] == "manual_review" and not job.get("removed_at"):
+            if filled_form(job):
                 self.store.job(job["id"], status="needs_review", exceptions=[message], event=message)
 
     def add_job(self, data):
