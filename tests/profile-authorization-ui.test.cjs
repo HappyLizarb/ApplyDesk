@@ -1,15 +1,5 @@
 const assert=require('node:assert/strict');
-const {workspace,routeRequest,origin,browserTest,screenshot}=require('./documents-ui.test.cjs');
-
-// Self-reported status is tested only with fictional profiles and intercepted local saves.
-async function route(route,fixture) {
-  if(route.request().method()==='POST'&&new URL(route.request().url()).pathname==='/api/profile'){
-    const data=route.request().postDataJSON();fixture.writes.push(data);
-    fixture.data.profile={...data,revision:fixture.data.profile.revision+1};
-    return route.fulfill({json:fixture.data.profile});
-  }
-  return routeRequest(route,fixture);
-}
+const {workspace,origin,browserTest,screenshot,saveProfile,refresh}=require('./documents-ui.test.cjs');
 
 // Adding entries stays keyboard accessible and below existing rows in every repeated section.
 async function addChecks(page) {
@@ -56,10 +46,9 @@ async function statusChecks(page,fixture) {
     assert.equal(await dialog.locator('[data-clearances]').isVisible(),false);
   }
   await page.locator('[data-use-status]').click();
-  assert.equal(fixture.writes.length,1);
+  assert.equal(fixture.data.profile.revision,2);  // Using the status saves nothing yet.
   assert.equal(await page.locator('[name="confirmed"]').isChecked(),false);
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.equal(fixture.data.profile.authorizations[0].status,'unknown');
   assert.equal(fixture.data.profile.authorizations[0].immigration_status,'f1_opt');
   await page.reload();
@@ -97,8 +86,7 @@ async function clearanceChecks(page,fixture) {
   await screenshot(dialog,'status-with-clearances.png');
   await page.locator('[data-use-status]').click();
   assert.equal(await row.locator('[name$=".restrictions"]').inputValue(),'');
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.deepEqual(fixture.data.profile.authorizations[0].clearances,['Secret','DOE Q']);
   await page.reload();
   await row.locator('[data-us-status]').click();
@@ -134,9 +122,9 @@ async function nationalChecks(page){
 
 // Inactive US details cannot linger after a country or sponsorship change.
 async function clearingChecks(page) {
+  await page.locator('[name="authorizations.0.clearances"]').evaluate(input=>{input.value='Secret';});
   await page.locator('[name="authorizations.0.country"]').selectOption('GB');
-  assert.equal(await page.locator('[name="authorizations.0.immigration_status"]').inputValue(),'');
-  assert.equal(await page.locator('[name="authorizations.0.restrictions"]').inputValue(),'');
+  for(const key of ['immigration_status','restrictions','clearances'])assert.equal(await page.locator(`[name="authorizations.0.${key}"]`).inputValue(),'');
   await page.locator('[name="authorizations.0.country"]').selectOption('US');
   await page.locator('#modal').waitFor({state:'visible'});
   assert.equal(await page.locator('#us-immigration-status').inputValue(),'');
@@ -216,8 +204,7 @@ async function veteranChecks(page,fixture) {
   await service.selectOption('no');
   assert.equal(await protectedStatus.isVisible(),false);
   assert.equal((await service.boundingBox()).width,(await page.locator('.veteran-fields:not(.discipline-fields)').boundingBox()).width);
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.equal(fixture.data.profile.preferences.veteran_service,'no');
   const saved=fixture.data.profile.preferences;
   assert.deepEqual([saved.drivers_license,saved.drivers_license_state,saved.willing_to_relocate],['yes','California','yes']);
@@ -232,18 +219,6 @@ async function veteranChecks(page,fixture) {
   assert.equal(await protectedStatus.inputValue(),'decline');
 }
 
-// Pronouns are optional plain text, including punctuation that must survive HTML rendering.
-async function pronounChecks(page) {
-  const input=page.getByRole('textbox',{name:'Pronouns',exact:true});
-  const value='xe/xem & "they" <any>';
-  assert.equal(await input.getAttribute('list'),null);
-  await input.fill(value);
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
-  await page.reload();
-  assert.equal(await input.inputValue(),value);
-}
-
 // Ethnicity opens only for a chosen race, lists that race's origins and is saved beside it.
 async function raceChecks(page,fixture) {
   const race=page.locator('[name=race]'),ethnicity=page.locator('[name=ethnicity]');
@@ -251,7 +226,7 @@ async function raceChecks(page,fixture) {
   assert.equal(await race.inputValue(),'');
   assert.equal(await ethnicity.isDisabled(),true);
   await race.selectOption('Asian');
-  assert.equal(await ethnicity.isEnabled(),true);
+  assert.equal(await ethnicity.isDisabled(),false);
   assert.ok(await listed('Chinese'));assert.equal(await listed('Irish'),false);
   await ethnicity.selectOption('Chinese');
   await race.selectOption('White');
@@ -270,8 +245,7 @@ async function raceChecks(page,fixture) {
     assert.ok(Math.abs(boxes[0].y-boxes[1].y)<1&&boxes[0].x+boxes[0].width<=boxes[1].x&&boxes[1].x+boxes[1].width<=width);
     await race.scrollIntoViewIfNeeded();await screenshot(page,`race-${width}-${theme}.png`);
   }
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.equal(fixture.data.profile.preferences.race,'Asian');
   assert.equal(fixture.data.profile.preferences.ethnicity,'Chinese');
   fixture.data.profile.preferences.ethnicity='Custom <origin>';
@@ -285,15 +259,14 @@ async function agentAnswerChecks(page,fixture) {
   const record=async answer=>{
     const {profile}=fixture.data;
     fixture.data.profile={...profile,revision:profile.revision+1,preferences:{...profile.preferences,veteran_service:answer}};
-    await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+    await refresh(page);
   };
   await record('unknown');await page.reload();
   await skills.fill('Unsaved skill');
   await record('no');
   assert.equal(await service.inputValue(),'no');
   assert.equal(await protectedStatus.isVisible(),false);
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.equal(fixture.data.profile.preferences.veteran_service,'no');
   assert.deepEqual(fixture.data.profile.skills,['Unsaved skill']);
   // An answer the user is changing at that moment is theirs.
@@ -307,12 +280,12 @@ const fixture={data:workspace(),writes:[]};
 fixture.data.profile.revision=1;
 fixture.data.profile.authorizations=[{country:'US',sponsorship_required:'yes',status:'unknown',immigration_status:'',restrictions:''}];
 browserTest('Authorization disclosures, profile changes, saving and responsive dialog',
-  {fixture,route,viewport:{width:1440,height:900}},async page=>{
+  {fixture,viewport:{width:1440,height:900}},async page=>{
     await page.goto(origin+'/#profile');
     assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Confirmed'));
     await addChecks(page);
     assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Draft'));
     await confirmationChecks(page);await statusChecks(page,fixture);await clearanceChecks(page,fixture);await nationalChecks(page);
     await clearingChecks(page);await visualChecks(page);await veteranChecks(page,fixture);
-    await raceChecks(page,fixture);await pronounChecks(page);await agentAnswerChecks(page,fixture);
+    await raceChecks(page,fixture);await agentAnswerChecks(page,fixture);
   });

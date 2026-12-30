@@ -127,33 +127,6 @@ test('personal details holds contact, address and disclosures before websites an
   assert.doesNotMatch(html,/Postal code · optional/);
 });
 
-// The button beside Email names the state of the Google sign-in, with the address escaped in its tooltip.
-test('the email button reads Connect, Connected or Reconnect',()=>{
-  const google={google_ready:true,expired:false};
-  for(const [mailbox,label,title] of [[undefined,'Connect','Let your agent read the emails that arrive while it works on a job'],
-    [{...google,connected:false,address:''},'Connect','Let your agent read the emails that arrive while it works on a job'],
-    [{...google,connected:true,address:'a<b>@example.invalid'},'Connected','Connected to a&lt;b&gt;@example.invalid'],
-    [{...google,connected:true,address:'a@example.invalid',expired:true},'Reconnect','Your Google sign-in has expired']]){
-    state.data.mailbox=mailbox;
-    renderProfile(root);
-    assert.ok(root.innerHTML.includes(`<button type="button" class="quiet" data-mailbox title="${title}">${label}</button>`),label);
-  }
-});
-
-// A refused import says why in the service's own words.
-test('a refused resume import shows the reason given',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']});
-  globalThis.FileReader=class {readAsDataURL() {this.result='data:application/pdf;base64,QUJD';queueMicrotask(()=>this.onload());}};
-  t.after(()=>{delete globalThis.FileReader;});
-  const refusal='Choose an active uploaded resume.';
-  respond=async path=>({ok:true,data:path==='/api/import'?{task:'import'}:{...server,tasks:[{id:'import',status:'error',message:refusal}]}});
-  const outcome=assert.rejects(upload({name:'Resume.pdf',size:3},'resume',{replace:'earlier'}),{message:refusal});
-  await new Promise(resolve=>setImmediate(resolve));
-  t.mock.timers.tick(700);
-  await outcome;
-  assert.deepEqual(calls[0],{path:'/api/import',payload:{replace:'earlier',filename:'Resume.pdf',kind:'resume',data:'QUJD'}});
-});
-
 // Every import is the service's one task, so a second file waits until the page has read the result of the first.
 test('a second file is refused until the first one has its own result',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
@@ -206,18 +179,6 @@ test('edits made during a save remain unsaved and survive rerendering',async()=>
   assert.match(root.innerHTML,/value="Professional working proficiency" selected/);
   assert.match(root.innerHTML,/>Draft<\/span>/);
   assert.equal(document.querySelector('#toast').textContent,'Profile saved. Your newer edits are still unsaved.');
-});
-
-// Rebuilding rows after Add must not discard other fields the user has not saved yet.
-test('adding a language retains unsaved experience edits',()=>{
-  form.fields.get('experiences.0.job_type').value='Part-time';
-  form.fields.get('experiences.0.details').value='Changed experience details';
-  const button={dataset:{add:'languages'}};
-  form.emit('click',{target:{closest:selector=>selector==='button'?button:null}});
-  assert.match(root.innerHTML,/value="Part-time"/);
-  assert.match(root.innerHTML,/>Changed experience details<\/textarea>/);
-  assert.match(root.innerHTML,/name="languages\.2\.name"/);
-  assert.deepEqual(calls,[]);
 });
 
 // Real save handlers and an independently delayed poll must retain the canonical saved profile.

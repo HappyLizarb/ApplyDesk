@@ -8,7 +8,7 @@ const path=require('node:path');
 
 const CHROME=process.env.APPLYDESK_CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const KEYS={Enter:{code:'Enter',keyCode:13,text:'\r'},Escape:{code:'Escape',keyCode:27},Space:{key:' ',code:'Space',keyCode:32,text:' '},
-  Tab:{code:'Tab',keyCode:9},Backspace:{code:'Backspace',keyCode:8}};
+  Backspace:{code:'Backspace',keyCode:8}};
 
 // Runs in every page: finds elements for a locator's steps and answers questions about them.
 function engine() {
@@ -66,12 +66,10 @@ function engine() {
     const tag=node.tagName,type=(node.getAttribute('type')||'').toLowerCase();
     if(tag==='BUTTON'||tag==='SUMMARY'||(tag==='INPUT'&&['button','submit','reset'].includes(type)))return 'button';
     if(tag==='INPUT'&&type==='checkbox')return 'checkbox';
-    if(tag==='INPUT'&&type==='radio')return 'radio';
-    if(tag==='SELECT')return node.multiple||node.size>1?'listbox':'combobox';
+    if(tag==='SELECT')return 'combobox';
     if(/^H[1-6]$/.test(tag))return 'heading';
     if(tag==='A'&&node.hasAttribute('href'))return 'link';
     if(tag==='TEXTAREA'||(tag==='INPUT'&&TEXT.includes(type)))return 'textbox';
-    if(tag==='DIALOG')return 'dialog';
     return '';
   };
   // A locator's own element counts too, as well as everything inside it.
@@ -205,7 +203,6 @@ class Connection {
   }
 }
 
-const literal=value=>value===undefined?'undefined':JSON.stringify(value);
 const pattern=value=>value instanceof RegExp?{re:value.source,flags:value.flags}:value;
 const pause=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
 
@@ -230,7 +227,6 @@ class Locator {
   inputValue() {return this.ask('read',{is:'value'});}
   getAttribute(attribute) {return this.ask('read',{attribute});}
   isDisabled() {return this.ask('read',{is:'disabled'});}
-  async isEnabled() {return !await this.isDisabled();}
   isChecked() {return this.ask('read',{is:'checked'});}
   boundingBox() {return this.ask('read',{is:'box'});}
   blur() {return this.ask('read',{is:'blur'});}
@@ -265,12 +261,12 @@ class Locator {
 }
 
 class Page {
-  constructor(connection,sessionId,targetId) {
-    Object.assign(this,{connection,sessionId,targetId,timeout:30000,handlers:{},routes:[],responses:[],choosers:[],loads:[],pending:0});
+  constructor(connection,sessionId) {
+    Object.assign(this,{connection,sessionId,timeout:30000,handlers:{},routes:[],choosers:[],loads:[],pending:0});
     this.root=new Locator(this,[]);
     for(const name of ['locator','getByRole','getByText','getByLabel','getByPlaceholder'])this[name]=(...details)=>this.root[name](...details);
     this.keyboard={press:async name=>{
-      const key={key:name,...(KEYS[name]||{text:name})};
+      const key={key:name,...KEYS[name]};
       await this.send('Input.dispatchKeyEvent',{type:key.text?'keyDown':'rawKeyDown',key:key.key,code:key.code,windowsVirtualKeyCode:key.keyCode,text:key.text});
       await this.send('Input.dispatchKeyEvent',{type:'keyUp',key:key.key,code:key.code,windowsVirtualKeyCode:key.keyCode});
     }};
@@ -315,8 +311,6 @@ class Page {
         const all={'content-type':contentType||(json!==undefined?'application/json':'text/plain'),...headers};
         await this.send('Fetch.fulfillRequest',{requestId,responseCode:status,body:content.toString('base64'),
           responseHeaders:Object.entries(all).map(([name,value])=>({name,value:String(value)}))}).catch(()=>{});
-        const response={url:()=>request.url};
-        this.responses=this.responses.filter(({test,done})=>!(test(response)&&(done(response),true)));
       }};
     try {
       await handler(route);
@@ -336,11 +330,7 @@ class Page {
     await this.send('DOM.setFileInputFiles',{files:paths,backendNodeId});
   }
   route(_,handler) {this.routes.push(handler);}
-  waitForEvent(name) {
-    if(name!=='filechooser')throw new Error('Only the file chooser can be waited for.');
-    return this.expect(done=>this.choosers.push(done),'a file chooser');
-  }
-  waitForResponse(test) {return this.expect(done=>this.responses.push({test,done}),'a response');}
+  waitForEvent() {return this.expect(done=>this.choosers.push(done),'a file chooser');}  // The one event that is waited for.
   expect(register,what) {
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error(`Timed out waiting for ${what}.`)),this.timeout);
@@ -363,7 +353,7 @@ class Page {
     if(exceptionDetails)throw new Error(exceptionDetails.exception?.description||exceptionDetails.text);
     return result.value;
   }
-  evaluate(run,argument) {return this.run(typeof run==='string'?run:`(${run})(${literal(argument)})`);}
+  evaluate(run,argument) {return this.run(`(${run})(${JSON.stringify(argument)})`);}
   addInitScript(run) {return this.send('Page.addScriptToEvaluateOnNewDocument',{source:`(${run})()`});}
   // Ask until the page gives an answer; a page that is just loading is asked again.
   async until(expression,what) {
@@ -384,12 +374,12 @@ class Page {
     }
   }
   ask(action,steps,argument,wait) {
-    const call=`__drive(${literal(action)},${literal(steps)},${literal(argument)})`;
+    const call=`__drive(${JSON.stringify(action)},${JSON.stringify(steps)},${JSON.stringify(argument)})`;
     const expression=`Promise.resolve(${call}).then(answer=>'value' in answer?{done:true,value:answer.value}:${wait?'answer':'({fatal:answer.retry||answer.fatal})'})`;
     return this.until(expression,`${action} on ${JSON.stringify(steps)}`);
   }
   waitForFunction(test,argument) {
-    return this.until(`Promise.resolve((${test})(${literal(argument)})).then(value=>value?{done:true,value}:{retry:'the condition is not met'})`,'a condition');
+    return this.until(`Promise.resolve((${test})(${JSON.stringify(argument)})).then(value=>value?{done:true,value}:{retry:'the condition is not met'})`,'a condition');
   }
   waitForSelector(css,options) {return this.locator(css).waitFor(options);}
   waitForTimeout(milliseconds) {return pause(milliseconds);}
@@ -400,7 +390,6 @@ class Page {
     const {data}=await this.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:fullPage,clip});
     if(target)fs.writeFileSync(target,Buffer.from(data,'base64'));
   }
-  close() {return this.connection.send('Target.closeTarget',{targetId:this.targetId});}
 }
 
 class Browser {
@@ -408,7 +397,7 @@ class Browser {
   async newPage({viewport}={}) {
     const {targetId}=await this.connection.send('Target.createTarget',{url:'about:blank'});
     const {sessionId}=await this.connection.send('Target.attachToTarget',{targetId,flatten:true});
-    const page=new Page(this.connection,sessionId,targetId);
+    const page=new Page(this.connection,sessionId);
     page.browser=this;
     await page.start(viewport);
     return page;

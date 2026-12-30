@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {workspace,routeRequest,origin,browserTest,screenshot}=require('./documents-ui.test.cjs');
+const {workspace,routeRequest,origin,browserTest,screenshot,saveProfile,chooseFile}=require('./documents-ui.test.cjs');
 
 // Two independent records at one institution and a transcript with no known owner.
 function educationFixture(){
@@ -20,10 +20,6 @@ async function route(request,fixture){
   const req=request.request(),url=new URL(req.url());
   if(req.method()!=='POST')return routeRequest(request,fixture);
   const payload=req.postDataJSON(),profile=fixture.data.profile;
-  if(url.pathname==='/api/profile'){
-    fixture.data.profile={...payload,revision:profile.revision+1};
-    return request.fulfill({json:fixture.data.profile});
-  }
   if(url.pathname!=='/api/import')return routeRequest(request,fixture);
   const id='file-'+fixture.data.uploads.length;
   const record={id,filename:payload.filename,kind:payload.kind,source_path:id+'/original.pdf'};
@@ -38,17 +34,14 @@ async function route(request,fixture){
 
 // The visible button invokes the native picker, and the selected file becomes a previewable row.
 async function pickTranscript(page,school,name){
-  const chooser=page.waitForEvent('filechooser');
-  await school.locator('[data-pick-transcript]').click();
-  await (await chooser).setFiles({name,mimeType:'application/pdf',buffer:Buffer.from('fixture')});
+  await chooseFile(page,school.locator('[data-pick-transcript]'),name);
   await school.getByText(name,{exact:true}).waitFor();
   assert.equal(await school.locator('input[type=file]').isVisible(),false);
 }
 
 // A successful save survives a full page reload.
 async function saveAndReload(page){
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   await page.reload();
   await page.locator('[data-school]').first().waitFor();
 }
@@ -117,6 +110,7 @@ async function transcriptChecks(page,fixture){
   await page.click('#delete-document-confirm');
   await page.waitForSelector('#modal',{state:'hidden'});
   assert.equal(await second.locator('[data-document]').count(),0);
+  assert.equal(await second.getAttribute('data-transcript'),'');  // The next save must not name the deleted file.
   assert.equal(await third.locator('.file-head strong').textContent(),'Certificate.pdf');
   await second.locator('[data-remove-school]').click();
   await saveAndReload(page);

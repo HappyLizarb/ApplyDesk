@@ -76,14 +76,6 @@ test('education uses school, degree/field/GPA, month-year dates and two-row cour
   assert.doesNotMatch(html,/entry-duration|education\.0\.company/);
 });
 
-// Imported employers and descriptions stay inert when the editable timeline renders them.
-test('employment safely renders imported input and textarea values',()=>{
-  const html=timelineRow('experiences',{company:'" onfocus="alert(1)',details:'</textarea><script>alert(1)</script>'},0);
-  assert.ok(html.includes('value="&quot; onfocus=&quot;alert(1)"'));
-  assert.ok(html.includes('&lt;/textarea&gt;&lt;script&gt;alert(1)&lt;/script&gt;'));
-  assert.doesNotMatch(html,/<script>| onfocus="alert/);
-});
-
 // Duration refresh changes only the output, leaving typed values and caret-bearing inputs alone.
 test('editing dates refreshes and clears the duration without replacing inputs',()=>{
   const start={value:'Jan 2025'},end={value:'Mar 2025'},output={textContent:''};

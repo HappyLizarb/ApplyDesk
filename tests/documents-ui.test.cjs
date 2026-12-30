@@ -45,6 +45,10 @@ async function routeRequest(route, fixture) {
 async function routeWrite(route,fixture,url) {
   const request=route.request();
   const data = request.postDataJSON();
+  if (url.pathname === '/api/profile') {
+    fixture.data.profile={...data,revision:(fixture.data.profile.revision||0)+1};
+    return route.fulfill({json:fixture.data.profile});
+  }
   fixture.writes.push({path: url.pathname, data});
   // A resume import is a background task. A replacement takes the earlier file's row and keeps what the row says it is for.
   if (url.pathname === '/api/import' && data.kind === 'resume') {
@@ -179,11 +183,7 @@ async function resumeUploadChecks(page,fixture) {
   await page.reload();
   const area=page.locator('[data-files="resumes"]'),row=area.locator('[data-resume]').first(),names=area.locator('.file-head strong');
   const before=fixture.writes.length;
-  const choose=async(button,name)=>{
-    const chooser=page.waitForEvent('filechooser');
-    await button.click();
-    await (await chooser).setFiles({name,mimeType:'application/pdf',buffer:Buffer.from(name)});
-  };
+  const choose=(button,name)=>chooseFile(page,button,name);
   const sent=(name,details={})=>({path:'/api/import',data:{...details,filename:name,kind:'resume',data:Buffer.from(name).toString('base64')}});
   assert.equal(await area.locator('input[type=file]').getAttribute('accept'),'.pdf');
   assert.equal(await area.locator('input[type=file]').isVisible(),false);
@@ -264,6 +264,28 @@ async function fileEditChecks(page,fixture) {
   assert.equal(await city.inputValue(),'Example City');
 }
 
+// Save the profile and wait until the page says so.
+async function saveProfile(page) {
+  await page.locator('#profile-form [type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+}
+
+// The button opens the native picker; the named file is chosen there.
+async function chooseFile(page,button,name,text=name) {
+  const chooser=page.waitForEvent('filechooser');
+  await button.click();
+  await (await chooser).setFiles({name,buffer:Buffer.from(text)});
+}
+
+// The page's own next look at the workspace, without waiting for its timer.
+const refresh=page=>page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+
+// Runs in the page before its scripts: an import here is finished at once, so its first look need not wait 0.7 seconds.
+function quickImport() {
+  const later=window.setTimeout;
+  window.setTimeout=(run,wait,...rest)=>later(run,wait===700?20:wait,...rest);
+}
+
 // Every suite exercises the shipped page through an isolated Chrome profile and local routes.
 function browserTest(name,{fixture,route=routeRequest,viewport},checks) {
   test(name,async()=>{
@@ -272,7 +294,8 @@ function browserTest(name,{fixture,route=routeRequest,viewport},checks) {
       const page=await browser.newPage({viewport});
       page.on('pageerror',error=>errors.push(error.message));
       await page.route('**/*',request=>route(request,fixture));
-      await checks(page,browser);
+      await page.addInitScript(quickImport);
+      await checks(page);
       assert.deepEqual(errors,[]);
     } catch(error) {
       if(errors.length)error.message+='\nBrowser errors: '+errors.join('; ');
@@ -303,7 +326,7 @@ async function needsInputChecks(page, fixture) {
   assert.ok((await page.locator('#modal').textContent()).includes(issue));
 }
 
-module.exports={workspace,routeRequest,origin,browserTest,screenshot};
+module.exports={workspace,routeRequest,origin,browserTest,screenshot,saveProfile,chooseFile,refresh};
 if(require.main===module){
   const fixture={data:workspace(),writes:[],failDelete:false};
   browserTest('Documents, attachments, resume uploads and responsive layouts',

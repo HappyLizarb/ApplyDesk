@@ -184,18 +184,15 @@ function updateProfileBadges(form,confirmed) {
 // Capture changes once and update the visible controls without replacing focused fields.
 function captureProfileEdit(event,form) {
   if(event.target.name==='veteran_service')updateVeteranFollowUp(form,event.target.value);
+  // An answer opens the follow-up beside it; any other answer closes it and drops its choice.
+  const followUp=(selector,name,open)=>{
+    form.querySelector(selector).hidden=!open;
+    if(!open)form.elements.namedItem(name).value='';
+  };
   // Ask for the state of issue only for a licensed driver with a US address.
-  if(['drivers_license','identity.country'].includes(event.target.name)){
-    const followUp=form.querySelector('[data-license-state]');
-    followUp.hidden=!(form.elements.namedItem('drivers_license').value==='yes'&&form.elements.namedItem('identity.country').value==='US');
-    if(followUp.hidden)form.elements.namedItem('drivers_license_state').value='';
-  }
-  // A Yes opens the follow-up beside it; any other answer closes it and drops its choice.
-  if(event.target.name==='disciplinary_action'){
-    const followUp=form.querySelector('[data-disciplinary-kind]');
-    followUp.hidden=event.target.value!=='yes';
-    if(followUp.hidden)form.elements.namedItem('disciplinary_kind').value='';
-  }
+  if(['drivers_license','identity.country'].includes(event.target.name))followUp('[data-license-state]','drivers_license_state',
+    form.elements.namedItem('drivers_license').value==='yes'&&form.elements.namedItem('identity.country').value==='US');
+  if(event.target.name==='disciplinary_action')followUp('[data-disciplinary-kind]','disciplinary_kind',event.target.value==='yes');
   if(event.target.name!=='confirmed')form.elements.confirmed.checked=false;
   draft=readForm(form);
   if(/^experiences\.\d+\.(start|end)$/.test(event.target.name))updateEntryDurations(form);

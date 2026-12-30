@@ -20,10 +20,7 @@ export function renderApplications(root) {
   const listed=JSON.stringify([state.filter,state.query]),table=root.querySelector('.table-wrap');
   const place=table?.dataset.listed===listed?[table.scrollLeft,table.scrollTop]:[0,0];
   const jobs=state.data.jobs;
-  if(selectedJobs.size){
-    const jobIds=new Set(jobs.map(job=>job.id));
-    for(const id of selectedJobs)if(!jobIds.has(id))selectedJobs.delete(id);
-  }
+  for(const id of selectedJobs)if(!jobs.some(job=>job.id===id))selectedJobs.delete(id);
   const grouped=groupJobs(jobs);
   const documents=availableDocuments();
   const query=state.query.toLowerCase();

@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {workspace,origin,browserTest,screenshot}=require('./documents-ui.test.cjs');
+const {workspace,origin,browserTest,screenshot,refresh}=require('./documents-ui.test.cjs');
 
 const copiedToast='Copied. Paste it into your agent.';
 
@@ -10,11 +10,6 @@ function stubClipboard() {
     if(window.denyClipboard)throw new Error('Clipboard access was denied.');
     window.copied.push(text);
   }}});
-}
-
-// Refreshing through the shipped module follows the same workspace-updated path as polling.
-async function refresh(page) {
-  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
 }
 
 // Wait until this page load has copied `count` requests, confirm the toast, and return them.

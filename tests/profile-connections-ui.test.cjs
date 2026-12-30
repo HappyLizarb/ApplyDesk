@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {workspace,routeRequest,origin,browserTest,screenshot}=require('./documents-ui.test.cjs');
+const {workspace,routeRequest,origin,browserTest,screenshot,saveProfile,chooseFile,refresh}=require('./documents-ui.test.cjs');
 
 // A synthetic mailbox and writing guide; no Google page, mail server or real credential is involved.
 const mailbox=changes=>({connected:false,address:'',google_ready:true,expired:false,...changes});
@@ -11,6 +11,7 @@ data.mailbox=mailbox();data.has_writing_style=false;
 const fixture={data,writes:[],style:'',refuse:'',refuseStyle:'',hold:null};
 const guide='</textarea><b>Write plainly.</b>',address='alex+<b>x</b>@example.test';
 const client={installed:{client_id:'1-synthetic.apps.googleusercontent.com',client_secret:'synthetic'}};
+const pronouns='xe/xem & "they" <any>';
 const signIn=['/oauth/google/start','applydesk-google','popup,width=520,height=720'];
 const toast=(page,text)=>page.waitForFunction(text=>document.querySelector('#toast').textContent===text,text);
 const opened=page=>page.evaluate(()=>window.opened);
@@ -26,11 +27,6 @@ function stubOpen() {
 function quickPoll() {
   const every=window.setInterval;
   window.setInterval=(run,wait,...rest)=>every(run,wait===3500?100:wait,...rest);
-}
-
-// The page's own next look at the workspace, without waiting for its timer.
-async function refresh(page) {
-  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
 }
 
 async function route(route,fixture) {
@@ -54,10 +50,6 @@ async function route(route,fixture) {
     fixture.data.mailbox.google_ready=true;
     return route.fulfill({json:{ready:true}});
   }
-  if(url.pathname==='/api/profile'&&post){
-    fixture.data.profile={...sent,revision:fixture.data.profile.revision+1};
-    return route.fulfill({json:fixture.data.profile});
-  }
   return routeRequest(route,fixture);
 }
 
@@ -72,18 +64,18 @@ async function referralChecks(page) {
   assert.equal(await salary.inputValue(),'1,234,567');
   await currency.selectOption('EUR');
   assert.equal(await page.locator('.salary-fields .phone-code-display > span').first().textContent(),'EUR');
-  await page.getByLabel('Pronouns',{exact:true}).fill('They/them');
+  await page.getByLabel('Pronouns',{exact:true}).fill(pronouns);
   await salary.fill('$95,000');
   await page.getByRole('button',{name:'Add referral',exact:true}).click();
   await page.getByPlaceholder('Referrer’s name').fill('Sam <Test>');
   await page.getByLabel('Company that you were referred to').fill('Example & Co.');
-  await page.locator('#profile-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  await saveProfile(page);
   assert.deepEqual(data.profile.referrals,[{company:'Example & Co.',referrer:'Sam <Test>',email:''}]);
   assert.equal(data.profile.preferences.minimum_salary,'95000');
-  assert.deepEqual([data.profile.preferences.minimum_salary_currency,data.profile.preferences.pronouns],['EUR','They/them']);
+  assert.deepEqual([data.profile.preferences.minimum_salary_currency,data.profile.preferences.pronouns],['EUR',pronouns]);
   await page.reload();
   assert.equal(await salary.inputValue(),'95,000');
+  assert.equal(await page.getByLabel('Pronouns',{exact:true}).inputValue(),pronouns);
   assert.equal(await page.getByPlaceholder('Referrer’s name').inputValue(),'Sam <Test>');
 }
 
@@ -92,6 +84,7 @@ async function connectChecks(page) {
   await page.locator('[name="skills"]').fill('Unsaved skill');
   const dialog=page.locator('#modal'),connect=page.locator('[data-mailbox]');
   assert.equal(await connect.textContent(),'Connect');
+  assert.equal(await connect.getAttribute('title'),'Let your agent read the emails that arrive while it works on a job');
   await connect.click();
   assert.deepEqual(await opened(page),[signIn]);
   assert.equal(await dialog.isVisible(),false);
@@ -117,12 +110,7 @@ async function connectChecks(page) {
   assert.deepEqual(await opened(page),[signIn]);
 }
 
-// The visible button opens the native picker of the dialog's hidden input.
-async function chooseClient(page,name,text) {
-  const chooser=page.waitForEvent('filechooser');
-  await page.locator('#modal').getByRole('button',{name:'Choose client file',exact:true}).click();
-  await (await chooser).setFiles({name,mimeType:'application/json',buffer:Buffer.from(text)});
-}
+const chooseClient=(page,name,text)=>chooseFile(page,page.locator('#modal').getByRole('button',{name:'Choose client file',exact:true}),name,text);
 
 // Until ApplyDesk has a Google OAuth client, Connect explains the one-time setup, takes the client file and then offers the sign-in.
 async function setupChecks(page) {
@@ -215,9 +203,7 @@ async function retryChecks(page) {
   count=(await opened(page)).length;
   const before=fixture.writes.length;
   await connect.click();await connect.click();
-  const chooser=page.waitForEvent('filechooser');
-  await dialog.getByRole('button',{name:'Choose another client file',exact:true}).click();
-  await (await chooser).setFiles({name:'client.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(client))});
+  await chooseFile(page,dialog.getByRole('button',{name:'Choose another client file',exact:true}),'client.json',JSON.stringify(client));
   await dialog.getByText('Google sign-in is ready.',{exact:true}).waitFor();
   assert.deepEqual(fixture.writes.slice(before),[{path:'/api/mailbox/google/client',data:{client}}]);
   await dialog.getByRole('button',{name:'Sign in with Google',exact:true}).click();

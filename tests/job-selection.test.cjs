@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {workspace,routeRequest,origin,browserTest,screenshot}=require('./documents-ui.test.cjs');
+const {workspace,routeRequest,origin,browserTest,screenshot,refresh}=require('./documents-ui.test.cjs');
 
 // Real table controls operate on fictional jobs; every request stays inside this fixture.
 function fixture() {
@@ -50,7 +50,7 @@ async function selectionChecks(page,fixture) {
   await page.locator('#search-jobs').fill('');
   assert.equal(await all.evaluate(input=>input.indeterminate),true);
   fixture.data.jobs[0].progress='Updated during polling';
-  await all.focus();await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  await all.focus();await refresh(page);
   assert.equal(await all.evaluate(input=>input===document.activeElement),true);
   await page.click('[data-filter="all"]');
   assert.equal(await page.locator('[data-select-job="submitted"]').isChecked(),true);
@@ -63,11 +63,11 @@ async function pollingChecks(page,fixture) {
   const all=page.locator('#select-all-jobs');
   await all.check();
   fixture.data.jobs.push({...fixture.data.jobs[0],id:'arrived',title:'New job'});
-  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  await refresh(page);
   assert.equal(await all.evaluate(input=>input.indeterminate),true);
   assert.equal(await page.locator('[data-select-job="arrived"]').isChecked(),false);
   fixture.data.jobs=fixture.data.jobs.filter(job=>job.id!=='submitted');
-  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  await refresh(page);
   assert.equal(await page.locator('#remove-jobs').textContent(),'Remove selected (2)');
   await all.check();await all.uncheck();
 }
@@ -91,40 +91,35 @@ async function removalChecks(page,fixture) {
 }
 
 // Screenshots use a separate disposable page so selection tests keep their own state.
-async function layoutChecks(browser,fixture) {
+async function layoutChecks(page,fixture) {
   fixture.data=workspace();
-  const page=await browser.newPage({viewport:{width:1440,height:950}});
-  await page.route('**/*',request=>routeRequest(request,fixture));
-  await page.emulateMedia({colorScheme:'dark'});await page.goto(origin+'/#applications');
+  await page.setViewportSize({width:1440,height:950});
+  await page.emulateMedia({colorScheme:'dark'});await page.reload();
   const header=await page.locator('#select-all-jobs').boundingBox();
   const row=await page.locator('[data-select-job]').boundingBox();
   assert.ok(Math.abs(header.x-row.x)<1&&header.y<row.y,'Header checkbox aligns above row checkboxes');
   await screenshot(page.locator('.applications-panel'),'job-selection.png');
-  await page.close();
 }
 
 // The agent's work redraws the table; a long one stays where the user scrolled it until they ask for another list.
-async function scrollChecks(browser) {
-  const fixture={data:workspace(),writes:[]},[base]=fixture.data.jobs;
+async function scrollChecks(page,fixture) {
+  const [base]=fixture.data.jobs;
   fixture.data.jobs=Array.from({length:60},(_,index)=>({...base,id:'job-'+index,title:'Role '+index,status:'new'}));
-  const page=await browser.newPage({viewport:{width:1440,height:800}});
-  await page.route('**/*',request=>routeRequest(request,fixture));
-  await page.goto(origin+'/#applications');
+  await page.reload();
   const table=page.locator('.table-wrap'),place=()=>table.evaluate(node=>node.scrollTop);
   await table.evaluate(node=>{node.scrollTop=700;});
   fixture.data.jobs[0].status='submitted';
-  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  await refresh(page);
   assert.equal(await page.locator('[data-filter="submitted"] .tab-count').textContent(),'1');
   assert.equal(await place(),700);
   await page.click('[data-filter="new"]');
   assert.equal(await place(),0);
-  await page.close();
 }
 
 // No employer, signed-in account or personal workspace is accessed by this browser check.
 const data=fixture();
 browserTest('Job selection, filtering, polling, removal and header alignment',
-  {fixture:data,route},async (page,browser)=>{
+  {fixture:data,route},async page=>{
     await page.goto(origin+'/#applications');
     const status=page.getByRole('combobox',{name:/Status for Copy Editor/});
     await status.waitFor();
@@ -136,5 +131,5 @@ browserTest('Job selection, filtering, polling, removal and header alignment',
     await page.reload();await status.waitFor();assert.equal(await status.inputValue(),'needs_review');
     await status.selectOption('new');
     await selectionChecks(page,data);await pollingChecks(page,data);await removalChecks(page,data);
-    await layoutChecks(browser,data);await scrollChecks(browser);
+    await layoutChecks(page,data);await scrollChecks(page,data);
   });
