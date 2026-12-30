@@ -1,14 +1,30 @@
 """Saved listings come from employer sites; rows from the retired platform importer stay usable."""
 
-import copy
+import hashlib
 import unittest
 
 from hub_fixture import HubFixture
-from recommendation_helpers import public_source, saved_listing
 from applydesk.discovery import canonical_url, require_public_listing
 from applydesk.public_source import validate_public_source
 
 URL = "https://careers.example.com/jobs/123/software-engineer"
+
+
+def saved_listing(complete=True):
+    """A row as the retired importer stored it."""
+    description = "Company: Example Labs\nTitle: Software Engineer\nLocation: Boston\n\n" + ("Required: Python and testing experience. " * 6).strip()
+    return {"platform": "linkedin", "source_url": "https://www.linkedin.com/jobs/view/123/", "job_id": "123", "company": "Example Labs",
+            "title": "Software Engineer", "location": "Boston", "description": description,
+            "description_sha256": hashlib.sha256(description.encode()).hexdigest(), "captured_at": "2024-01-02T10:00:00+00:00",
+            "employer_url": "https://careers.example.test/jobs/123", "complete": complete, "issues": [] if complete else ["Incomplete listing."]}
+
+
+def public_source():
+    """A complete synthetic posting whose URL need not resemble a particular ATS."""
+    description = ("Example Co Analyst. Entry hardware role in Boston. Full-time new-grad position. "
+                   "Python required. Responsibilities include testing electronic hardware and documenting laboratory results.")
+    return {"url": "https://careers.example.test/opening?id=101", "company": "Example Co", "title": "Analyst", "description": description,
+            "description_sha256": hashlib.sha256(description.encode()).hexdigest(), "captured_at": "2026-11-12T01:00:00+00:00", "complete": True}
 
 
 class PublicListingTests(unittest.TestCase):
@@ -43,10 +59,9 @@ class ImportedRowTests(HubFixture):
         self.source = saved_listing()
         job = self.w.store.add_job(self.source["source_url"])
         self.imported = self.w.store.job(job["id"], company=self.source["company"], title=self.source["title"],
-                                         recommendation_source=copy.deepcopy(self.source))
+                                         recommendation_source=self.source)
 
     def test_imported_row_is_applied_to_on_its_employer_site(self):
-        self.w.store.put("recommendation_preference", "linkedin", {"enabled": False})
         brief = self.begin(self.start(), self.imported["id"])
         self.assertEqual((brief["job"]["url"], brief["job"]["description"]), (self.source["employer_url"], self.source["description"]))
 

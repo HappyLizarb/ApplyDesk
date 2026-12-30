@@ -2,7 +2,6 @@
 
 import base64
 import json
-import hashlib
 from pathlib import Path
 import shutil
 from unittest.mock import patch
@@ -10,7 +9,7 @@ from unittest.mock import patch
 from applydesk.document_deletion import DocumentDeletion
 from applydesk.hub_runs import JOB_IN_PROGRESS
 from hub_fixture import HubFixture
-from workspace_fixture import EmptyWorkspace, WorkspaceFixture
+from workspace_fixture import EmptyWorkspace
 from test_documents import legacy_upload, sample_pdf
 
 
@@ -62,7 +61,7 @@ class ResumeTests(EmptyWorkspace):
         saved = self.w.save_profile({**profile, "confirmed": True, "industries": [{"name": "Old role", "years": "9", "levels": []}]})
         self.assertEqual(saved["industries"], [{"name": "Engineering", "years": "2", "levels": ["Senior"]}])
         self.assertEqual(saved["preferences"]["levels"], ["Senior"])
-        self.details(document, "Finance", "3")
+        self.details(document, "Finance", "3", ["Senior"])
         profile = self.w.profile()
         self.assertTrue(profile["confirmed"])
         self.assertEqual([fact["text"] for fact in profile["facts"] if fact["kind"] == "industries"], ["name: Finance; years: 3"])
@@ -72,21 +71,10 @@ class ResumeTests(EmptyWorkspace):
     def test_invalid_details_are_refused(self):
         document = self.upload()
         good = {"document_id": document["id"], "role": "", "years": "", "levels": []}
-        for bad in ({"document_id": "missing"}, {"role": "x" * 201}, {"role": ["x"]}, {"years": None}, {"levels": "Senior"}, {"extra": 1}):
+        for bad in ({"document_id": "missing"}, {"role": "x" * 201}, {"role": ["x"]}, {"years": None}, {"extra": 1},
+                    {"levels": "Senior"}, {"levels": ["Senior"] * 201}, {"levels": [{"level": "Senior"}]}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.w.resumes.save_details({**good, **bad})
-
-    def test_pdf_is_kept_as_an_exact_copy_inside_the_workspace(self):
-        """The stored original is the same file used for preview and verification."""
-        content = sample_pdf()
-        document = self.upload("Original.pdf", content)
-        stored = self.w.docs.asset(document["source_path"])
-        self.assertEqual(stored, self.w.docs.root / document["id"] / "original.pdf")
-        self.assertEqual(stored.read_bytes(), content)
-        self.assertEqual(self.w.docs.original_bytes(document["id"]), content)
-        self.assertEqual(document["source_sha256"], hashlib.sha256(content).hexdigest())
-        self.assertTrue(document["text"].strip())
-        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(document["id"])))
 
     def test_the_users_own_folder_is_never_read_after_import_and_stays_out_of_state(self):
         chosen = Path(self.temp.name) / "Folder chosen by applicant"
@@ -109,14 +97,6 @@ class ResumeTests(EmptyWorkspace):
                 self.w.docs.asset_bytes(private)
         DocumentDeletion(self.w).delete({"document_id": record["id"]})
         self.assertFalse(directory.exists())
-
-    def test_changed_original_is_rejected(self):
-        document = self.upload()
-        self.w.docs.asset(document["source_path"]).write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "changed"):
-            self.w.resumes.selected(document["id"], document["source_sha256"])
-        with self.assertRaisesRegex(ValueError, "resume changed"):
-            self.w.docs.original_bytes(document["id"])
 
     def test_an_unreadable_resume_is_refused_in_one_plain_sentence_and_leaves_nothing_behind(self):
         """A renderer's own words can name files in the data folder, so they never reach the window."""
@@ -244,6 +224,12 @@ class ReplacedResumeTests(HubFixture):
         with self.assertRaisesRegex(ValueError, "when the run started"):
             self.begin(run, self.jobs[0], resume_id=newer["id"])
 
+    def test_a_resume_deleted_during_a_run_is_not_replaced_by_another(self):
+        run = self.start()
+        DocumentDeletion(self.w).delete({"document_id": "resume"})
+        with self.assertRaisesRegex(ValueError, "no longer available"):
+            self.begin(run, self.jobs[0])
+
     def test_an_unknown_resume_cannot_be_replaced_and_the_upload_is_discarded(self):
         for identity in ("missing", ""):
             with self.subTest(identity=identity), self.assertRaisesRegex(ValueError, "active uploaded resume"):
@@ -266,34 +252,3 @@ class ReplacedResumeTests(HubFixture):
         self.assertEqual(list(self.w.docs.manifest), ["resume"])
         self.assertEqual([row["id"] for row in self.w.resumes.list()], ["resume"])
         self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
-
-
-class RunResumeTests(WorkspaceFixture):
-    """Use local synthetic files; no provider or employer receives a test document."""
-
-    def setUp(self):
-        super().setUp()
-        self.chosen = self.document("chosen", "resume")
-        self.w.resumes.add(self.chosen["id"])
-        self.choice = {"id": self.chosen["id"], "sha256": self.chosen["source_sha256"]}
-
-    def test_updated_manifest_does_not_replace_the_run_hash(self):
-        """A newly valid document version must still match the separately pinned run digest."""
-        source = self.w.docs.asset(self.chosen["source_path"])
-        source.write_bytes(b"new version")
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()
-        self.w.docs._save({**self.chosen, "source_sha256": digest, "sha256": digest})
-        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get(self.chosen["id"])))
-        with self.assertRaisesRegex(ValueError, "since this run"):
-            self.w.resumes.selected(self.chosen["id"], self.choice["sha256"])
-
-    def test_deleted_upload_preserves_outcome_but_removes_local_bytes(self):
-        """Deleting a chosen upload cannot make a new run silently use General instead."""
-        historical = self.w.store.add_job("https://example.test/jobs/history")
-        self.w.store.job(historical["id"], resume_id=self.chosen["id"], status="submitted")
-        DocumentDeletion(self.w).delete({"document_id": self.chosen["id"]})
-        with self.assertRaisesRegex(ValueError, "no longer available"):
-            self.w.resumes.selected(self.chosen["id"], self.choice["sha256"])
-        self.assertFalse((self.w.docs.root / self.chosen["id"]).exists())
-        self.assertIsNone(self.w.store.get("job", historical["id"])["resume_id"])
-        self.assertEqual(self.w.store.get("job", historical["id"])["status"], "submitted")

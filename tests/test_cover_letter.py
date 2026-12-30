@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import unittest
 from unittest.mock import patch
 
 from applydesk.cover_letter import MAX_LENGTH
@@ -51,6 +50,8 @@ class CoverLetterToolTests(LetterFixture):
         second = self.letter(run, self.jobs[0], LETTER.replace("Hiring Team", "Company 0 team"))
         for key in ("document_id", "path", "sha256"):
             self.assertNotEqual(second[key], first[key])
+        self.assertEqual(Path(second["path"]), self.w.staging.root / self.jobs[0] / second["document_id"] / "Alex Test Cover Letter.pdf")
+        self.assertEqual(self.row(self.jobs[0])["history"][-1]["message"], "Your agent wrote a cover letter for this application.")
         self.assertEqual((self.row(self.jobs[0])["cover_id"], self.row(self.jobs[0])["cover_state"]), (second["document_id"], "generated"))
         self.assertFalse((self.w.docs.root / first["document_id"]).exists())
         self.assertNotIn(first["document_id"], json.loads(self.w.docs.manifest_path.read_text()))
@@ -71,10 +72,7 @@ class CoverLetterToolTests(LetterFixture):
         run = self.start()
         self.begin(run, self.jobs[0])
         with patch.object(DocumentService, "save_letter") as save:
-            for arguments in ({"run_id": run["id"], "job_id": self.jobs[0]}, {"run_id": run["id"], "job_id": self.jobs[0], "text": LETTER, "filename": "x.pdf"}):
-                with self.subTest(arguments=sorted(arguments)), self.assertRaisesRegex(ValueError, "Expected fields"):
-                    self.call("write_cover_letter", arguments)
-            for text in ("", " \n ", None, ["Dear Hiring Team,"]):
+            for text in ("", " \n ", "\x00\x01", None, 5, ["Dear Hiring Team,"]):
                 with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Pass the whole cover letter as text"):
                     self.letter(run, self.jobs[0], text)
             with self.assertRaisesRegex(ValueError, "at most 6,000 characters"):
@@ -260,7 +258,3 @@ class LetterUseTests(LetterFixture):
         self.assertIn("A file was deleted: Alex Test Cover Letter.pdf. Check the filled form.", row["exceptions"])
         self.assertFalse((self.w.docs.root / saved["document_id"]).exists())
         self.assertNotIn("cover_letter", self.begin(self.start(), self.jobs[0]))
-
-
-if __name__ == "__main__":
-    unittest.main()

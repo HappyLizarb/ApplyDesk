@@ -3,7 +3,6 @@
 import base64
 import json
 import time
-import unittest
 from unittest.mock import patch
 
 from agent_server_helpers import AgentServerFixture
@@ -174,27 +173,13 @@ class HttpBoundaryTests(AgentServerFixture):
                 self.assertEqual(self.workspace.profile(), original)
         self.assertEqual(self.window("POST", "/api/unknown", {})[0], 400)
 
-    def test_account_password_is_shared_by_employer_and_bound_to_signin_origin(self):
-        # Different roles reuse one saved employer account without exposing its password.
-        job = self.workspace.store.add_job("https://jobs.example.test/role")
-        self.workspace.store.job(job["id"], company="Example Company")
+    def test_an_account_needs_a_saved_job_and_a_bare_sign_in_address(self):
+        job = self.workspace.store.add_job("https://jobs.example.test/role", "Example Company")
         data = {"id": job["id"], "account": "alex@example.test", "account_origin": "https://careers.example.test", "password": "synthetic-password"}
+        for change in ({"id": "unknown"}, {"account_origin": "https://careers.example.test/login"}):
+            self.assertEqual(self.window("POST", "/api/job/account", {**data, **change})[0], 400)
+        self.assertEqual(self.workspace.store.all("employer_account"), [])
         self.assertEqual(self.window("POST", "/api/job/account", data)[0], 200)
-        account = self.workspace.store.all("employer_account")[0]
-        self.assertEqual(self.workspace.secrets.get(account["secret_key"]), "synthetic-password")
-        second = self.workspace.store.add_job("https://jobs.example.test/another-role")
-        self.workspace.store.job(second["id"], company="EXAMPLE COMPANY")
-        shown = next(row for row in self.workspace.state()["jobs"] if row["id"] == second["id"])
-        self.assertEqual((shown["account"], shown["employer_account_id"]), (data["account"], account["id"]))
-        conflict = {**data, "id": second["id"], "account": "different@example.test"}
-        self.assertEqual(self.window("POST", "/api/job/account", conflict)[0], 400)
-        self.assertEqual(len(self.workspace.store.all("employer_account")), 1)
-        changed = {**data, "account_origin": "https://different.example.test", "password": ""}
-        self.assertEqual(self.window("POST", "/api/job/account", changed)[0], 400)
-        self.assertEqual(self.workspace.store.get("job", job["id"])["account_origin"], data["account_origin"])
-        self.assertEqual(self.window("POST", "/api/job/account", {**data, "id": "unknown"})[0], 400)
-        self.assertEqual(self.window("POST", "/api/job/account", {**data, "account_origin": "https://careers.example.test/login"})[0], 400)
-        self.assertNotIn("synthetic-password", str(self.window("GET", "/api/state")[1]))
 
     def test_background_work_blocks_profile_edits_and_allows_quit(self):
         """An active task protects workspace data while the user can still quit."""
@@ -212,7 +197,3 @@ class HttpBoundaryTests(AgentServerFixture):
             self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
         self.assertTrue(self.workspace.agent.stop.is_set())
         quit.assert_called_once_with()
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -39,7 +39,7 @@ class AuthorizationDetailTests(unittest.TestCase):
         """Rules from a previous US no-sponsorship selection cannot remain active elsewhere."""
         for country, sponsorship in [("GB", "no"), ("US", "yes"), ("US", "")]:
             source = self.source()
-            source["authorizations"][0].update(country=country, sponsorship_required=sponsorship)
+            source["authorizations"][0].update(country=country, sponsorship_required=sponsorship, status="")
             row = validate_profile(source, empty_profile())["authorizations"][0]
             self.assertEqual((row["immigration_status"], row["restrictions"], row["status"]), ("", "", "unknown"))
 

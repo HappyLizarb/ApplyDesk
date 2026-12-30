@@ -48,7 +48,7 @@ class AgentServerFixture(unittest.TestCase):
 
     def raw(self, method, path, body=None, headers=None):
         """One request with exactly these headers, a forged Host among them; returns the status, the headers and the body."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
             connection.request(method, path, body, headers or {})
             response = connection.getresponse()

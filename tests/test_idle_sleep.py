@@ -59,7 +59,3 @@ class RunSleepTests(HubFixture):
         self.assertTrue(self.kept_awake())
         self.w.agent.close()
         self.assertFalse(self.kept_awake())
-
-
-if __name__ == "__main__":
-    unittest.main()

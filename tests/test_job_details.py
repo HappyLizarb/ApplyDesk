@@ -176,10 +176,6 @@ class JobCompensationTests(unittest.TestCase):
         self.assertEqual(result["compensation"], pay)
         self.assertEqual(result["detail_sections"]["required_qualifications"], "Engineering degree.")
 
-    def test_multiple_location_periods_are_not_averaged_or_annualized(self):
-        text = "California pay: $35/hour.\n\nNew York annual salary: USD 80,000–105,000."
-        self.assertEqual(parse_job_details(text)["compensation"], text)
-
     def test_salary_context_is_preserved_across_paragraphs(self):
         text = "Base salary\n\n80k–105k annually.\n\nBenefits\n401(k) match."
         self.assertEqual(parse_job_details(text)["compensation"], "Base salary\n\n80k–105k annually.")
@@ -194,19 +190,9 @@ class JobCompensationTests(unittest.TestCase):
         expected = "The salary is $95,000 per year.\nTotal compensation includes bonus and equity."
         self.assertEqual(parse_job_details(text)["compensation"], expected)
 
-    def test_pay_paragraph_keeps_bonus_and_total_context(self):
-        text = "Base salary is $80,000–$105,000 per year. Total compensation also includes bonus and equity; amounts vary by location."
-        self.assertEqual(parse_job_details(text)["compensation"], text)
-
     def test_competitive_pay_requires_explicit_compensation_section(self):
         self.assertEqual(parse_job_details("We offer competitive pay.")["compensation"], "")
         self.assertEqual(parse_job_details("Compensation\n\nCompetitive pay.")["compensation"], "Compensation\n\nCompetitive pay.")
-
-    def test_benefit_percentages_years_and_project_budgets_are_not_pay(self):
-        text = ("Company Overview\nOur projects secured billions in financing.\n\nRequired\n3–5 years of experience.\n"
-                "Manage a $2 million project budget.\n\nBenefits\n401(k) retirement plan with 6% match.\n"
-                "10 paid holidays per year.\n\nFounded in 1995; hiring 2027 graduates.")
-        self.assertEqual(parse_job_details(text)["compensation"], "")
 
     def test_pay_period_currency_and_zero_formats_remain_verbatim(self):
         cases = (
@@ -221,12 +207,15 @@ class JobCompensationTests(unittest.TestCase):
             "Salary: $40/hour – $50/hour.",
             "Pay: 25–30 USD/hour.",
             "Monthly salary: ¥300,000–¥450,000.",
+            # Several places are not averaged, and an explanation of the total stays with the base pay.
+            "California pay: $35/hour.\n\nNew York annual salary: USD 80,000–105,000.",
+            "Base salary is $80,000–$105,000 per year. Total compensation also includes bonus and equity; amounts vary by location.",
         )
         for pay in cases:
             with self.subTest(pay=pay):
                 self.assertEqual(parse_job_details(pay)["compensation"], pay)
 
-    def test_ambiguous_amounts_and_non_pay_ranges_stay_empty(self):
+    def test_amounts_that_are_not_pay_stay_empty(self):
         cases = (
             "Target range: 80–105.",
             "Graduation years: 2026–2027.",
@@ -234,11 +223,16 @@ class JobCompensationTests(unittest.TestCase):
             "Annual revenue: USD 4,000,000.",
             "Client project budget: $2,000,000.",
             "## Selection timeline\n2026–2027 hiring cycle.",
+            ("Company Overview\nOur projects secured billions in financing.\n\nRequired\n3–5 years of experience.\n"
+             "Manage a $2 million project budget.\n\nBenefits\n401(k) retirement plan with 6% match.\n"
+             "10 paid holidays per year.\n\nFounded in 1995; hiring 2027 graduates."),
+            "The company is valued at $15 billion.", "Lead projects from $50,000 to $500,000.", "Raised $25,000,000 to $30,000,000.",
+            "Experience with PHP 7 - 8.", "Serve 10,000 to 20,000 users.", "Boards cost $1,000–$2,000 each.",
+            "Manage $5–$10 million portfolios.", "Our pay is fair. Now valued at $15 billion.",
         )
         for source in cases:
             with self.subTest(source=source):
                 self.assertEqual(parse_job_details(source)["compensation"], "")
-
 
     def test_salary_ranges_count_without_a_pay_word_in_any_currency(self):
         ranges = ("100,000 USD – 166,750 USD for Level 1; and 116,000 USD – 189,750 USD for Level 2.", "US$ 96,000 – US$ 107,000",
@@ -264,17 +258,6 @@ class JobCompensationTests(unittest.TestCase):
             parse_job_details(text)
         self.assertLess(time.monotonic() - start, 5)
 
-    def test_business_amounts_and_versions_are_not_salary_ranges(self):
-        for text in ("The company is valued at $15 billion.", "Lead projects from $50,000 to $500,000.", "Raised $25,000,000 to $30,000,000.",
-                     "Experience with PHP 7 - 8.", "Serve 10,000 to 20,000 users.", "Boards cost $1,000–$2,000 each.",
-                     "Manage $5–$10 million portfolios.", "Our pay is fair. Now valued at $15 billion."):
-            with self.subTest(text=text):
-                self.assertEqual(parse_job_details(text)["compensation"], "")
-
     def test_the_page_reads_the_same_currency_codes(self):
         script = (Path(__file__).parent.parent / "web/job-details.js").read_text()
         self.assertIn(f"currencyCodes = '{CURRENCY_CODES}'", script)
-
-
-if __name__ == "__main__":
-    unittest.main()
