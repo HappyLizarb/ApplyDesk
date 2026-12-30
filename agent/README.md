@@ -73,7 +73,8 @@ it in the background without a window.
 
 Use [AGENTS.md](AGENTS.md) for clients that need explicit instructions. Disable shell, file editing,
 web fetch and browser tools that expose page structure or logs. The Codex and Claude Code project
-hooks check extension upload paths and file contents. For other agents, review each upload and start with one fill-only
+hooks check extension upload paths and file contents, and the Codex hook also checks a path entered
+in the native file picker. For other agents, review each upload and start with one fill-only
 application. Their browser tool must be able to read `~/Library/Caches/ApplyDesk/uploads`, where
 ApplyDesk lays out the files for the job in progress. Programs running as your Mac user may be able
 to read your saved passwords.
@@ -103,8 +104,11 @@ Passwords, codes, verification links and email text stay with the main agent.
 If handoff is unavailable, Codex works alone in one extension tab at a time. If the extension
 is unavailable, Codex can choose native Computer Use before starting a job. Only that fallback
 needs a blank tab active in signed-in Chrome before connecting, as the initial connection may
-return accessibility text. It uses one shared screen and the native file picker. Codex keeps
-the same route throughout each application. If it cannot attach a file, it asks you for help.
+return accessibility text. It uses one shared screen and the native file picker. There the guard
+refuses to enter the path of any file that ApplyDesk did not stage. It cannot see which file is
+clicked in the picker or named relative to the folder shown, so check the attached file yourself on
+this route. Codex keeps the same route throughout each application. If it cannot attach a file, it
+asks you for help.
 
 ## Claude Code and Chrome
 

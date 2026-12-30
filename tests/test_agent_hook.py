@@ -84,6 +84,25 @@ class BrowserGuardTests(HubFixture):
             self.assertFalse(staged_upload(right, second))
             self.assertEqual(self.codex_upload(second, [right], second), 2)
 
+    def test_the_native_picker_takes_a_staged_path_until_the_job_ends(self):
+        """Go to Folder is the one way to name a file there, so the path is checked as it is entered."""
+        def enter(path):
+            code = f"await chrome.typeText({json.dumps(path)}); await chrome.getScreenshot()"
+            event = {"tool_name": "mcp__cua_repl__js", "tool_input": {"code": code}}
+            return run_guard(AGENT.parent / ".codex/vision_guard.py", json.dumps(event), self.w.root).returncode
+        run = self.start()
+        path = self.begin(run, self.jobs[0])["resume"]["path"]
+        original = str(self.w.docs.asset(self.w.docs.get("resume")["source_path"]))
+        self.assertEqual([enter(text) for text in (path, original, str(Path(path).parent), path + "/..")], [0, 2, 2, 2])
+        Path(path).chmod(0o600)
+        Path(path).write_bytes(b"altered resume")
+        self.assertEqual(enter(path), 2)
+        self.finish(run, self.jobs[0], "needs_input", "Which office do you prefer?")
+        path = self.begin(run, self.jobs[0])["resume"]["path"]
+        self.assertEqual(enter(path), 0)
+        self.call("end_application_run", {"run_id": run["id"]})
+        self.assertEqual(enter(path), 2)
+
     def test_files_staged_for_the_job_in_progress_can_be_uploaded_until_it_ends(self):
         """A shared school name grants nothing: the one transcript is staged for the school it is linked to."""
         self.link_transcript()

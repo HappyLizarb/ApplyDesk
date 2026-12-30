@@ -54,8 +54,10 @@ def safe_text(method, value):
     """For both routes, avoid implicit submission and script or browser-internal addresses."""
     if method == "typeText" and any(ord(character) < 32 for character in value):
         return False
-    compact = "".join(value.lower().split())
-    return not compact.startswith(("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "data:", "file:"))
+    # Without the spaces, line breaks and control characters that an address may contain or begin with.
+    compact = "".join(character for character in value.lower() if character > " " and not character.isspace())
+    return not compact.startswith(("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "about:",
+                                   "data:", "file:"))
 
 
 def tab_args(method, args):

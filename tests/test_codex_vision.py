@@ -82,6 +82,26 @@ class CodexVisionTests(unittest.TestCase):
                        'click([14,18]); await search.click([1,2])', 'scroll([10,10],"up",90)'):
             self.check(f"await {TAB}.{action}; {shot}")
 
+    def test_no_browser_internal_address_can_be_entered_on_either_route(self):
+        """Chrome turns about: into chrome:, and an address may begin with characters that it ignores."""
+        for text in ("about:settings", "About:version", " about:inspect", "\x01about:settings", "\x01chrome:settings",
+                     "\x1fjavascript:void(0)", "chrome:settings"):
+            self.check(f"await chrome.paste({json.dumps(text)}); {SCREEN}")
+            self.check(f"await {TAB}.paste(null,{json.dumps(text)}); await {TAB}.getScreenshot()")
+        self.check(f'await {TAB}.typeText(null,"about:settings"); await {TAB}.getScreenshot()')
+        for text in ("Tell me about: teamwork", "First\nSecond\tthird"):
+            self.check(f"await chrome.paste({json.dumps(text)}); {SCREEN}", allowed=True)
+
+    def test_the_native_route_cannot_name_a_file_that_is_not_staged(self):
+        """The file picker and the address bar both open a path of this Mac. Answers that only contain a slash still pass."""
+        for text in ("/Users/private-value/Library/Application Support/ApplyDesk/passwords.json", "/", " /etc/hosts", "\x01/etc/hosts",
+                     "~", "~ ", "~/Library", "~private-value/Library", "~private-value", "..", "../../passwords.json",
+                     "uploads/../../passwords.json"):
+            for method in ("typeText", "paste"):
+                self.check(f"await chrome.{method}({json.dumps(text)}); {SCREEN}")
+        for text in ("he/him", "C/C++", "N/A", "3.8/4.0", "~5 years", "~about five years", "...", "https://example.test/jobs/1"):
+            self.check(f"await chrome.typeText({json.dumps(text)}); {SCREEN}", allowed=True)
+
     def test_worker_handoff_checks_both_id_and_group(self):
         """The worker's job group, reported ID and reviewer screenshot must agree."""
         claim = (f'let {TAB} = await browser.user.claimTab((await browser.user.openTabs())'
