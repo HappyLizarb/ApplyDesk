@@ -46,19 +46,23 @@ class AgentServerFixture(unittest.TestCase):
         self.instance.close()
         self.temporary.cleanup()
 
-    def send(self, method, path, body=None, headers=None):
-        """One request with exactly these headers; returns the status and the reply, parsed when it is JSON."""
+    def raw(self, method, path, body=None, headers=None):
+        """One request with exactly these headers, a forged Host among them; returns the status, the headers and the body."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         try:
             connection.request(method, path, body, headers or {})
             response = connection.getresponse()
-            content = response.read()
+            return response.status, dict(response.getheaders()), response.read()
         finally:
             connection.close()
+
+    def send(self, method, path, body=None, headers=None):
+        """The status and the reply of one request, parsed when it is JSON."""
+        status, _, content = self.raw(method, path, body, headers)
         try:
-            return response.status, json.loads(content)
+            return status, json.loads(content)
         except ValueError:
-            return response.status, content
+            return status, content
 
     def window(self, method, path, data=None, **headers):
         """A request as the app's own window sends it; a named header replaces its default, and text is sent as written."""

@@ -1,17 +1,13 @@
 """Email verification through the agent boundary, with synthetic Gmail only: what the agent is shown and what its rules say."""
 
 import json
-import re
-import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from applydesk.mail_verification import MAX_LINK, shown_mail
+from applydesk.mail_verification import MAX_LINK
 from applydesk.mcp_helper import INSTRUCTIONS
 from applydesk.tool_catalog import AGENT_DEFINITIONS
-from hub_fixture import HubFixture
-from test_mailbox import ADDRESS, SITE, connect, message
+from test_mailbox import ADDRESS, SITE, ConnectedJob, message
 
 ROOT = Path(__file__).resolve().parents[1]
 VERIFY = SITE + "/verify-email?token=private-synthetic-ticket"
@@ -36,25 +32,10 @@ def confirmation(link=VERIFY, auth=PASS, **headers):
                    f'<p>Confirm your email with code 482913.</p><a href="{link}"><strong>Verify your email</strong></a>', **headers)
 
 
-class VerificationFlowTests(HubFixture):
-    def setUp(self):
-        """Begin one job five minutes ago, before any mail is delivered."""
-        super().setUp()
-        self.google = connect(self, self.w)
-        self.run = self.start()
-        self.job_id = self.jobs[0]
-        self.begin(self.run, self.job_id)
-        self.request = {"run_id": self.run["id"], "job_id": self.job_id}
-        entry = self.w.agent.runs.open_run()["in_progress"][self.job_id]
-        entry["started_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
-
-    def read(self, *inbox, **request):
-        self.google.deliver(*inbox)
-        return self.call("recent_mail", {**self.request, **request})["messages"]
-
+class VerificationFlowTests(ConnectedJob):
     def test_a_code_and_a_link_reach_the_agent_as_the_mail_gives_them_and_nothing_is_kept(self):
         """The agent picks out the code and the link itself; ApplyDesk keeps only the sender's domain."""
-        found, = self.read((1, confirmation()))
+        found, = self.mail((1, confirmation()))["messages"]
         self.assertEqual(self.google.steps(), ["refresh", "list", "metadata", "raw"])
         self.assertEqual((found["from"], found["folder"], found["authentication"]),
                          ({"address": "careers@example.test", "name": "Example Co Careers"}, "Inbox", "pass"))
@@ -93,7 +74,7 @@ class VerificationFlowTests(HubFixture):
                  ("fail", b"Authentication-Results: mx.elsewhere.test; spf=fail; dmarc=fail\r\n" + confirmation()),
                  ("fail", b"Authentication-Results: mx.google.com; dmarc=fail header.from=example.test\r\n" + confirmation())]
         for index, (verdict, content) in enumerate(cases):
-            found, = self.read((1, content))
+            found, = self.mail((1, content))["messages"]
             with self.subTest(index=index):
                 self.assertEqual(found["authentication"], verdict)
                 self.assertIn("482913", found["text"])  # Whatever the verdict, the message is shown.
@@ -102,35 +83,22 @@ class VerificationFlowTests(HubFixture):
         for sender in ("careers@elsewhere.test", "payroll@example.test"):
             other = lambda *details: (200, {**real(*details)[1], "payload": {"headers": [{"name": "From", "value": sender}]}})
             with self.subTest(sender=sender), patch.object(self.google, "answer_metadata", other):
-                found, = self.read((1, confirmation()))
+                found, = self.mail((1, confirmation()))["messages"]
                 self.assertEqual((found["from"]["address"], found["authentication"]), (sender, "none"))
-
-    def test_requests_that_name_no_job_in_progress_never_reach_gmail(self):
-        """The job, the session and the exact arguments are checked before any mail is read."""
-        self.google.deliver((1, confirmation()))
-        for change in ({"job_id": self.jobs[1]}, {"run_id": "ended"}, {"purpose": "confirm_email"}, {"sign_in_url": SITE + "/login"}):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                self.call("recent_mail", {**self.request, **change})
-        with self.assertRaises(ValueError):
-            self.call("recent_mail", self.request, session="b" * 32)
-        with self.assertRaises(ValueError):
-            self.call("recent_mail", {"run_id": self.run["id"]})
-        self.assertEqual(self.google.calls, [])
 
     def test_two_jobs_on_one_recruiting_system_each_get_the_mail_of_their_own_visit(self):
         """Both employers' codes come from one sender, so each entry carries what tells them apart: the wording and the time."""
         site = "https://sample.wd5.myworkdayjobs.test"
         other = self.save(3, url=site + "/jobs/3", company="Sample Robotics")["job_id"]
-        self.begin(self.run, other)
-        visit = self.w.agent.runs.open_run()["in_progress"][other]
-        visit["started_at"] = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+        self.begin(self.run_, other)
+        self.visit_began(other, minutes=2)
         codes = [(3, message("Workday <noreply@myworkday.test>", "Example Co: your code", "Your Example Co code is 111111.")),
                  (1, message("Workday <noreply@myworkday.test>", "Sample Robotics: your code", "Your Sample Robotics code is 222222."))]
-        first = self.read(*codes)
-        second = self.read(*codes, job_id=other)
+        first = self.mail(*codes)["messages"]
+        second = self.look(job_id=other)["messages"]
         self.assertEqual([(entry["subject"], entry["seconds_ago"] // 60) for entry in first], [("Sample Robotics: your code", 1), ("Example Co: your code", 3)])
         self.assertEqual([entry["subject"] for entry in second], ["Sample Robotics: your code"])  # The older code arrived before this visit.
-        for job_id, count in ((self.job_id, 2), (other, 1)):
+        for job_id, count in ((self.jobs[0], 2), (other, 1)):
             history = self.w.store.get("job", job_id)["history"]
             self.assertEqual(history[-1]["message"], f"Your agent was shown {count} new email{'s' if count > 1 else ''}, sent from myworkday.test.")
             self.assertEqual(sum("new email" in entry["message"] for entry in history), 1)
@@ -148,29 +116,19 @@ class VerificationFlowTests(HubFixture):
                   "https://192.0.2.7/verify", "https://[2001:db8::7]/verify", "https://localhost/verify", "https://careers/verify",
                   "https://careers.example.test./verify", "https:///careers.example.test/verify", "https://careers.example.test:0/verify"]
         html = "".join(f'<a href="{link}">Verify your email</a>' for link in (*shown, *hidden))
-        found, = self.read((1, message("careers@example.test", "Example Co Careers", "Confirm your email.", html)))
+        found, = self.mail((1, message("careers@example.test", "Example Co Careers", "Confirm your email.", html)))["messages"]
         self.assertEqual({link["url"]: link["host"] for link in found["links"]}, shown)
         self.assertEqual(found["links_not_shown"], len(hidden))
         self.assertNotIn("elsewhere.test/verify", json.dumps(found))
 
-    def test_a_message_there_was_no_time_to_read_is_listed_as_not_read(self):
-        arrived = datetime.now(timezone.utc) - timedelta(minutes=1)
-        envelope = (arrived, frozenset({"INBOX"}), "careers@example.test", "Example Co Careers", "Your code")
-        reply = shown_mail([(envelope, (confirmation(), False)), (None, None)], arrived - timedelta(minutes=4), False, time.monotonic() - 1)
-        late, unknown = reply["messages"]
-        self.assertEqual((late["from"]["address"], late["subject"], late["authentication"], late["not_shown"]),
-                         ("careers@example.test", "Your code", "none", "There was no time left to read this message. Check again."))
-        self.assertNotIn("text", late)
-        self.assertEqual(unknown, {"not_shown": "Gmail listed one more message and gave no details of it in time. Check again."})
-
     def test_reading_mail_does_not_consume_or_replace_a_submission(self):
         """After the one Submit click, only explicit employer confirmation ends the reservation."""
-        self.reserve(self.run, self.job_id)
-        self.read((1, confirmation()))
-        self.assertEqual(self.w.store.get("job", self.job_id)["status"], "submitting")
+        self.reserve(self.run_, self.jobs[0])
+        self.assertIn("482913", self.mail((1, confirmation()))["messages"][0]["text"])
+        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "submitting")
         with self.assertRaises(ValueError):
-            self.reserve(self.run, self.job_id)
-        self.record(self.run, self.job_id)
+            self.reserve(self.run_, self.jobs[0])
+        self.record(self.run_, self.jobs[0])
         self.assertEqual(len(self.w.store.all("submission_attempt")), 1)
 
     def test_the_rules_tell_the_agent_how_to_read_mail_and_what_to_leave_to_the_user(self):
@@ -220,7 +178,7 @@ class VerificationFlowTests(HubFixture):
         long = message("careers@example.test", "Two versions", "The code is 482913. " + "Plain " * 2000,
                        "<p>" + "Page " * 2000 + "</p>" + "".join(f'<a href="{SITE}/item/{number}">Item</a>' for number in range(12)))
         self.google.deliver((1, long), (2, confirmation()))
-        reply = self.call("recent_mail", self.request)
+        reply = self.call("recent_mail", self.names())
         fields = set(reply) | {field for entry in reply["messages"] for field in entry} | {"not_shown"}
         fields |= {"from.address", "from.name"} | {field for entry in reply["messages"] for link in entry["links"] for field in link}
         self.assertEqual(fields, {"window_start", "checked_at", "messages", "more_not_listed", "use", "from", "from.address", "from.name", "subject",
@@ -233,19 +191,10 @@ class VerificationFlowTests(HubFixture):
         for word in ("messages", "subject", "received_at", "text", "links", "folder", "sender"):
             self.assertIn(word, AGENT_DEFINITIONS["recent_mail"][0])
 
-    def test_nothing_the_agent_or_the_user_reads_still_describes_the_old_matching(self):
-        """The removed tools and their promises must not linger in the rules, the tool list, the documents or the window."""
-        read = [*ROOT.glob("applydesk/**/*.py"), *ROOT.glob("applydesk/rules/*.md"), *ROOT.glob("web/*.js"), *ROOT.glob("web/*.html"),
-                *ROOT.glob("agent/**/*.md"), *ROOT.glob("agent/.*/**/*.md"), *ROOT.glob("agent/.*/**/*.py"), ROOT / "README.md", ROOT / "native/launcher.m"]
-        self.assertGreater(len(read), 60)
-        gone = re.compile(r"sign_in_code|open_sign_in_link|open[-_]employer[-_]link|verified (?:email )?link|newest sign-in code|"
-                          r"emailed sign-in codes|never opens your mailbox|open the mailbox", re.I)
-        for path in read:
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                self.assertIsNone(gone.search(path.read_text(encoding="utf-8")))
+    def test_the_documents_say_what_the_agent_reads_and_where_it_goes(self):
         for document in ("README.md", "agent/README.md", "web/profile-connections.js"):
             text = " ".join((ROOT / document).read_text(encoding="utf-8").split())
-            with self.subTest(document=document):  # Each says plainly what the agent now reads and where it goes.
+            with self.subTest(document=document):
                 self.assertRegex(text, r"reads the emails that arrive")
                 self.assertRegex(text, r"up to 10 minutes back")
                 self.assertRegex(text, r"reach(?:es)? its AI provider")

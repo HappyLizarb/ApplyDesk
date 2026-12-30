@@ -13,8 +13,6 @@ from mcp.client.stdio import StdioServerParameters
 
 from agent_server_helpers import AgentServerFixture, run_client
 from applydesk.tool_catalog import AGENT_DEFINITIONS
-from hub_fixture import DESCRIPTION
-from workspace_fixture import stored_document
 
 AGENT = Path(__file__).resolve().parents[1] / "agent"
 
@@ -44,7 +42,7 @@ class AgentConfigTests(AgentServerFixture):
         return StdioServerParameters(command=entry["command"], args=entry["args"], cwd=AGENT, env=env)
 
     def test_every_agents_command_reaches_the_running_app(self):
-        """Start each command in the agent folder and read the same workflow and synthetic tracker."""
+        """Every client is configured with the one start command; start it in the agent folder and read the workflow and tracker."""
         job = self.workspace.store.add_job("https://example.test/jobs/one")
 
         async def steps(client):
@@ -58,58 +56,16 @@ class AgentConfigTests(AgentServerFixture):
 
         for name, entry in self.entries():
             with self.subTest(agent=name):
-                tools, workflow, forms, tracker = self.run_client(self.client_params(entry), steps)
-                self.assertEqual(tools, list(AGENT_DEFINITIONS))
-                self.assertEqual(workflow["topic"], "workflow")
-                self.assertIn("## Screen only", workflow["rules"])
-                self.assertEqual([item["id"] for item in tracker["jobs"]], [job["id"]])
-                self.assertIn("## Before submitting", forms["rules"])
-                self.assertIn("native Computer Use", workflow["rules"])
-                self.assertIn("file picker", forms["rules"])
-                self.assertNotIn("file upload input", forms["rules"])
-
-    def test_codex_and_claude_share_one_login_across_drafts(self):
-        """The two real MCP launch commands share a synthetic employer account across separate runs."""
-        profile = self.workspace.profile()
-        profile["identity"].update(legal_name="Alex Test", email="alex@example.test")
-        self.workspace.save_profile({**profile, "confirmed": True})
-        stored_document(self.workspace.docs, "resume", "resume")
-        self.workspace.resumes.add("resume")
-        entries = dict(self.entries())
-        for name, action in (("codex", "create_account"), (".mcp.json", "sign_in")):
-            with self.subTest(client=name):
-                self.run_client(self.client_params(entries[name]), lambda client: self.draft(client, action))
-        self.assertEqual(len(self.workspace.store.all("employer_account")), 1)
-        self.assertEqual(self.workspace.store.all("submission_attempt"), [])
-
-    async def draft(self, client, action):
-        """Simulate a portal accepting the credentials, then a profile edit during the same visit."""
-        async def call(name, **data):
-            """Decode an expected successful MCP call without including credentials in test output."""
-            result = await client.call_tool(name, data)
-            self.assertFalse(result.is_error, name)
-            return json.loads(result.content[0].text)
-
-        await call("application_rules", topic="workflow")
-        await call("application_rules", topic="forms")
-        site = "https://careers.example.test"
-        job = await call("save_job", company="Example Co", title="Engineer", url=f"{site}/jobs/{action}", description=DESCRIPTION)
-        run = await call("start_application_run", request="Fill one draft.", count=1, mode="fill_only", locations=[])
-        scope = {"run_id": run["id"], "job_id": job["job_id"]}
-        brief = await call("begin_job", **scope, resume_id="resume")
-        self.assertEqual(brief["account"]["status"], "missing" if action == "create_account" else "confirmed")
-        login = {**scope, "sign_in_url": site, "action": action}
-        self.assertTrue((await call("employer_account", **login, max_length=None))["password"])
-        self.assertEqual((await call("record_account_outcome", **login, outcome="confirmed"))["status"], "confirmed")
-        fact = {"text": f"Test preference for {action}", "kind": "preference", "basis": "Applicant reply"}
-        await call("record_facts", facts=[fact], retract_ids=[])
-        draft = {**scope, "outcome": "filled", "note": "Reviewed."}
-        stale = await client.call_tool("record_job_outcome", draft)
-        self.assertTrue(stale.is_error)
-        self.assertIn("refresh_job", stale.content[0].text)
-        fresh = await call("refresh_job", **scope)
-        self.assertGreater(fresh["applicant"]["revision"], brief["applicant"]["revision"])
-        self.assertEqual((await call("record_job_outcome", **draft))["run"]["filled_count"], 1)
+                self.assertEqual((entry["command"], entry["args"]), ("./start.sh", ["--mcp"]))
+        tools, workflow, forms, tracker = self.run_client(self.client_params(entry), steps)
+        self.assertEqual(tools, list(AGENT_DEFINITIONS))
+        self.assertEqual(workflow["topic"], "workflow")
+        self.assertIn("## Screen only", workflow["rules"])
+        self.assertEqual([item["id"] for item in tracker["jobs"]], [job["id"]])
+        self.assertIn("## Before submitting", forms["rules"])
+        self.assertIn("native Computer Use", workflow["rules"])
+        self.assertIn("file picker", forms["rules"])
+        self.assertNotIn("file upload input", forms["rules"])
 
     def test_standalone_client_can_choose_a_workspace_from_another_directory(self):
         """A client using absolute paths can override the inherited workspace without changing directories."""

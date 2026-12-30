@@ -4,14 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from agent.staged_upload import staged as staged_upload
 from applydesk.upload_staging import staging_root
+from guard_call import run_guard
 from hub_fixture import HubFixture
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,16 +20,15 @@ QUERIES = ("resume file upload input", "transcript file upload input", "cover le
 STAGING_RULE = "Read(~/Library/Caches/ApplyDesk/uploads/**)"
 
 
-def run_hook(data_dir, raw, cwd=None):
-    """Run the hook as Claude Code does, always against a synthetic data folder."""
-    return subprocess.run([sys.executable, "-I", str(AGENT / "hooks/browser_guard.py")], input=raw, capture_output=True, text=True,
-                          timeout=10, cwd=cwd, env={**os.environ, "APPLYDESK_DATA_DIR": str(data_dir)})
+def run_hook(data_dir, raw, **more):
+    """One call of the hook, always against a synthetic data folder."""
+    return run_guard(AGENT / "hooks/browser_guard.py", raw, data_dir, **more)
 
 
 class BrowserGuardTests(HubFixture):
     def check(self, name, data, cwd=None):
         """The hook's exit code for one browser call: 0 lets it through, 2 blocks it."""
-        return run_hook(self.w.root, json.dumps({"tool_name": CHROME + name, "tool_input": data}), cwd).returncode
+        return run_hook(self.w.root, json.dumps({"tool_name": CHROME + name, "tool_input": data}), cwd=cwd).returncode
 
     def upload(self, *paths, cwd=None, **more):
         """The exit code for an upload of these paths to one file field."""
@@ -40,10 +38,7 @@ class BrowserGuardTests(HubFixture):
         """Exercise the installed-style hook with a chooser and the tab checked after attaching."""
         code = f"await pick_j{job}.setFiles({json.dumps(paths)}); await j{screenshot_job}.getScreenshot()"
         event = {"tool_name": "mcp__cua_repl__js", "tool_input": {"code": code}}
-        result = subprocess.run([sys.executable, "-I", ".codex/vision_guard.py"], cwd=AGENT.parent,
-                                input=json.dumps(event), text=True, capture_output=True, timeout=5,
-                                env={**os.environ, "APPLYDESK_DATA_DIR": str(self.w.root)})
-        return result.returncode
+        return run_guard(AGENT.parent / ".codex/vision_guard.py", json.dumps(event), self.w.root).returncode
 
     def link_transcript(self):
         """Two schools share a name; only the first has a transcript."""
@@ -212,8 +207,13 @@ class BrowserGuardTests(HubFixture):
         self.assertEqual(refusal.count("\n"), 1)
         for words in (*QUERIES, "not in a batch", "begin_job", "write_cover_letter", "job in progress", "this folder turns off"):
             self.assertIn(words, refusal)
-        allowed = run_hook(self.w.root, json.dumps({"tool_name": CHROME + "find", "tool_input": {"query": QUERIES[0]}}))
-        self.assertEqual((allowed.returncode, allowed.stdout, allowed.stderr), (0, "", ""))
+        find = json.dumps({"tool_name": CHROME + "find", "tool_input": {"query": QUERIES[0]}})
+        # Started as Claude Code starts it, the script says the same.
+        for allowed in (run_hook(self.w.root, find), run_hook(self.w.root, find, launch=True)):
+            self.assertEqual((allowed.returncode, allowed.stdout, allowed.stderr), (0, "", ""))
+        for raw in calls[:2]:
+            refused = run_hook(self.w.root, raw, launch=True)
+            self.assertEqual((refused.returncode, refused.stdout, refused.stderr), (2, "", refusal))
 
 
 class AgentSettingsTests(unittest.TestCase):

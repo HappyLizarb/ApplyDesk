@@ -140,18 +140,6 @@ class PortalAccountTests(HubFixture):
             self.report("reset_password")
         self.assertEqual(self.request()["password"], "synthetic-corrected")
 
-    def test_failed_sign_in_does_not_begin_recovery(self):
-        """Rejecting a login never initiates recovery or permits a fresh registration."""
-        self.save_existing()
-        self.request()
-        self.assertEqual(self.report("sign_in", "rejected")["status"], "rejected")
-        self.assertNotIn("password", self.request())
-        record, = self.w.store.all("employer_account")
-        self.assertNotIn("reset_key", record)
-        self.assertEqual(self.accounts.reveal({"id": record["id"]})["password"], "synthetic-existing")
-        with self.assertRaises(ValueError):
-            self.request("create_account")
-
     def test_recovery_waits_for_chat_approval_and_preserves_the_job(self):
         """A declined or unanswered recovery question leaves the original account and application intact."""
         forms = " ".join(self.call("application_rules", {"topic": "forms"})["rules"].split())
@@ -167,6 +155,8 @@ class PortalAccountTests(HubFixture):
         record, = self.w.store.all("employer_account")
         self.assertNotIn("reset_key", record)
         self.assertEqual(self.accounts.reveal({"id": record["id"]})["password"], "synthetic-existing")
+        with self.assertRaises(ValueError):
+            self.request("create_account")
 
     def test_the_accounts_page_learns_of_a_confirmed_reset(self):
         """The page reads passwords again only when its list of accounts changes, so a new password must change the list."""

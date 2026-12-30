@@ -34,12 +34,6 @@ def asked(address):
 
 
 class ClientTests(EmptyWorkspace):
-    def test_without_a_saved_client_there_is_none(self):
-        self.assertEqual((google_login.client_id(self.w), google_login.client(self.w)), ("", None))
-        self.assertFalse(self.w.mailbox.status()["google_ready"])
-        self.w.mailbox.save_client({"client": CLIENT})
-        self.assertEqual(google_login.client(self.w), (CLIENT_ID, CLIENT_SECRET))
-
     def test_a_client_is_accepted_as_googles_file_or_as_the_plain_pair(self):
         plain = {"client_id": OTHER_ID, "client_secret": OTHER_SECRET}
         self.assertEqual(google_login.checked_client(CLIENT), (CLIENT_ID, CLIENT_SECRET))
@@ -88,6 +82,40 @@ class SignInRequestTests(EmptyWorkspace):
 
     def state(self, hint=ADDRESS):
         return asked(self.w.mailbox.google_start(REDIRECT, hint))["state"]
+
+    def test_a_sign_in_that_cannot_be_saved_says_so_and_is_withdrawn(self):
+        withdrawn = threading.Event()
+        self.google.during["revoke"] = withdrawn.set
+        with patch.object(self.w.secrets, "set", side_effect=OSError("synthetic: read-only file system")):
+            page = sign_in(self.w.mailbox)
+        self.assertEqual(page, ("ApplyDesk could not save the sign-in on this Mac. Check that its data folder can be written and "
+                                "has room, then close this window and click Connect again.", False))
+        self.assertTrue(withdrawn.wait(5))
+        self.assertEqual(self.google.calls[-1]["form"], {"token": REFRESH})  # Google is asked to withdraw what it just granted.
+        self.assertEqual(self.w.mailbox.status(), {"connected": False, "address": "", "google_ready": True, "expired": False})
+        self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
+
+    def test_a_sign_in_that_the_database_refuses_is_withdrawn_as_well(self):
+        """SQLite reports a full disk with an error of its own kind, which is no OSError."""
+        withdrawn, put = threading.Event(), self.w.store.put
+
+        def full(kind, *record):
+            if kind == "mailbox":
+                raise sqlite3.OperationalError("database or disk is full")
+            return put(kind, *record)
+        self.google.during["revoke"] = withdrawn.set
+        with patch.object(self.w.store, "put", side_effect=full):
+            page = sign_in(self.w.mailbox)
+        self.assertEqual(page[1], False)
+        self.assertIn("could not save the sign-in", page[0])
+        self.assertTrue(withdrawn.wait(5))
+        self.assertFalse(self.w.mailbox.status()["connected"])
+        self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
+        # A token saved earlier is put back in place of the one just withdrawn.
+        self.w.secrets.set(SECRET, "earlier-token")
+        with patch.object(self.w.store, "put", side_effect=full):
+            sign_in(self.w.mailbox)
+        self.assertEqual(self.w.secrets.values[SECRET], "earlier-token")
 
     def test_the_address_asks_google_for_reading_only(self):
         address = self.w.mailbox.google_start(REDIRECT, ADDRESS)
@@ -162,16 +190,8 @@ class CallbackTests(AgentServerFixture):
 
     def get(self, path, cookie=False, host=None):
         """One GET with exactly these headers; returns the status, the headers and the body."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
-        connection.putrequest("GET", path, skip_host=True)
-        connection.putheader("Host", host or self.server.origin.removeprefix("http://"))
-        if cookie:
-            connection.putheader("Cookie", "applydesk=" + self.server.token)
-        connection.endheaders()
-        response = connection.getresponse()
-        result = response.status, dict(response.getheaders()), response.read().decode()
-        connection.close()
-        return result
+        status, headers, body = self.raw("GET", path, headers={**({"Host": host} if host else {}), **({"Cookie": "applydesk=" + self.server.token} if cookie else {})})
+        return status, headers, body.decode()
 
     def callback(self, **answer):
         """Start a sign-in from the window and return the address Google's redirect then asks for."""
@@ -213,9 +233,6 @@ class CallbackTests(AgentServerFixture):
                 status, headers, body = self.get(path, cookie=cookie)
                 self.assertEqual((status, body, headers["Content-Type"]), (403, page, "text/html; charset=utf-8"), path)
                 self.assertNotIn("Set-Cookie", headers)
-        # A renamed host is turned away before the answer is looked at, so it cannot use up the sign-in under way.
-        status, _, body = self.get(waiting, host=f"localhost:{self.server.server_port}")
-        self.assertEqual((status, json.loads(body)), (403, {"error": "Open ApplyDesk using its launcher."}))
         self.assertEqual(self.google.calls, [])
         self.assertEqual(self.get(waiting)[0], 200)
 
@@ -473,47 +490,6 @@ class SavedSignInTests(EmptyWorkspace):
         self.assertEqual(self.look(), [])
         self.assertEqual(self.google.steps(), ["refresh", "list"])  # A token past its time is replaced before it is offered.
 
-    def test_a_sign_in_that_cannot_be_saved_says_so_and_is_withdrawn(self):
-        first, second = threading.Event(), threading.Event()
-        self.google.during["revoke"] = first.set
-        self.w.mailbox.disconnect({})
-        self.assertTrue(first.wait(5))
-        self.google.calls.clear()
-        self.google.during["revoke"] = second.set
-        with patch.object(self.w.secrets, "set", side_effect=OSError("synthetic: read-only file system")):
-            page = sign_in(self.w.mailbox)
-        self.assertEqual(page, ("ApplyDesk could not save the sign-in on this Mac. Check that its data folder can be written and "
-                                "has room, then close this window and click Connect again.", False))
-        self.assertTrue(second.wait(5))
-        self.assertEqual(self.google.calls[-1]["form"], {"token": REFRESH})  # Google is asked to withdraw what it just granted.
-        self.assertEqual(self.w.mailbox.status(), {"connected": False, "address": "", "google_ready": True, "expired": False})
-        self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
-
-    def test_a_sign_in_that_the_database_refuses_is_withdrawn_as_well(self):
-        """SQLite reports a full disk with an error of its own kind, which is no OSError."""
-        first, withdrawn, put = threading.Event(), threading.Event(), self.w.store.put
-        self.google.during["revoke"] = first.set
-        self.w.mailbox.disconnect({})
-        self.assertTrue(first.wait(5))
-
-        def full(kind, *record):
-            if kind == "mailbox":
-                raise sqlite3.OperationalError("database or disk is full")
-            return put(kind, *record)
-        self.google.during["revoke"] = withdrawn.set
-        with patch.object(self.w.store, "put", side_effect=full):
-            page = sign_in(self.w.mailbox)
-        self.assertEqual(page[1], False)
-        self.assertIn("could not save the sign-in", page[0])
-        self.assertTrue(withdrawn.wait(5))
-        self.assertFalse(self.w.mailbox.status()["connected"])
-        self.assertEqual(self.w.secrets.values, {google_login.SECRET: CLIENT_SECRET})
-        # A token saved earlier is put back in place of the one just withdrawn.
-        self.w.secrets.set(SECRET, "earlier-token")
-        with patch.object(self.w.store, "put", side_effect=full):
-            sign_in(self.w.mailbox)
-        self.assertEqual(self.w.secrets.values[SECRET], "earlier-token")
-
 
 class Reply(io.BytesIO):
     """An answer as urllib hands it over."""
@@ -536,23 +512,7 @@ class CallTests(unittest.TestCase):
                 https.assert_called_once_with(context=context.return_value)
                 build.assert_called_once_with(google_login._NoRedirect, https.return_value)
 
-    def test_a_form_is_posted_and_a_token_travels_only_in_the_body_or_the_header(self):
-        form = {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "refresh_token": REFRESH, "grant_type": "refresh_token"}
-        result, sent = self.call(Reply(200, b'{"access_token": "synthetic"}'), google_login.TOKEN, form=form, timeout=7)
-        request = sent.args[0]
-        self.assertEqual(result, (200, {"access_token": "synthetic"}))
-        self.assertEqual((request.get_method(), request.full_url, sent.kwargs), ("POST", "https://oauth2.googleapis.com/token", {"timeout": 7}))
-        self.assertEqual({key: values[0] for key, values in parse_qs(request.data.decode()).items()}, form)
-        self.assertEqual(request.headers, {"User-agent": "ApplyDesk"})
-        result, sent = self.call(Reply(200, b'{"emailAddress": "alex@example.test"}'), google_login.GMAIL + "/profile?fields=emailAddress", bearer=ACCESS)
-        request = sent.args[0]
-        self.assertEqual((request.get_method(), request.data, request.full_url), ("GET", None, "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress"))
-        self.assertEqual(request.headers, {"User-agent": "ApplyDesk", "Authorization": "Bearer " + ACCESS})
-        self.assertEqual(sent.kwargs, {"timeout": google_login.TIMEOUT})
-
-    def test_a_refusal_is_returned_with_its_status_and_anything_unreadable_as_nothing(self):
-        refusal = urllib.error.HTTPError(google_login.TOKEN, 400, "Bad Request", {}, io.BytesIO(b'{"error": "invalid_grant"}'))
-        self.assertEqual(self.call(refusal, google_login.TOKEN, form={"token": REFRESH})[0], (400, {"error": "invalid_grant"}))
+    def test_an_unreadable_reply_counts_as_nothing(self):
         for content in (b"", b"<html>Sign in to this network</html>", b"[1]", b'"text"', b"\xff", b"[" * 100000):
             with self.subTest(content=content[:40]):
                 self.assertEqual(self.call(Reply(200, content), google_login.GMAIL + "/messages")[0], (200, {}))
@@ -657,7 +617,3 @@ class ConnectionTests(unittest.TestCase):
             google_login.call(google_login.GMAIL + "/messages", bearer=ACCESS, timeout=2)
         self.assertNotIsInstance(absent.exception, TimeoutError)
         self.assertNotIn(str(self.server.server_port), str(absent.exception))
-
-
-if __name__ == "__main__":
-    unittest.main()

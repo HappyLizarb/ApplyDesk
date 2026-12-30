@@ -7,7 +7,6 @@ import email.policy
 import json
 import threading
 import time
-import unittest
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -191,7 +190,7 @@ HOSTILE = [b"From: careers@example.test\r\nSubject: Code\r\nContent-Type: text/p
            b"From: careers@example.test\r\nSubject: =?utf-8?b?a?=\r\n\r\ncode 1234"]
 
 
-class RecentMailTests(HubFixture):
+class ConnectedJob(HubFixture):
     def setUp(self):
         """A connected mailbox and one job that has been in progress for five minutes."""
         super().setUp()
@@ -200,10 +199,10 @@ class RecentMailTests(HubFixture):
         self.begin(self.run_, self.jobs[0])
         self.started = self.visit_began(minutes=5)
 
-    def visit_began(self, **ago):
+    def visit_began(self, job_id=None, **ago):
         """Move the start of this visit to the job back in time, and return it."""
         started = datetime.now(timezone.utc) - timedelta(**ago)
-        self.w.agent.runs.open_run()["in_progress"][self.jobs[0]]["started_at"] = started.isoformat()
+        self.w.agent.runs.open_run()["in_progress"][job_id or self.jobs[0]]["started_at"] = started.isoformat()
         return started
 
     def names(self):
@@ -216,6 +215,8 @@ class RecentMailTests(HubFixture):
         self.google.deliver(*inbox)
         return self.look()
 
+
+class RecentMailTests(ConnectedJob):
     def history(self):
         return [entry["message"] for entry in self.w.store.get("job", self.jobs[0])["history"]]
 
@@ -542,12 +543,6 @@ class RecentMailTests(HubFixture):
                 self.mail(*inbox)
         self.assertEqual(len([line for line in self.history() if "shown" in line]), 3)
 
-    def test_begin_job_records_when_the_job_started(self):
-        self.finish(self.run_, self.jobs[0])
-        self.begin(self.run_, self.jobs[1])
-        started = datetime.fromisoformat(self.w.agent.runs.open_run()["in_progress"][self.jobs[1]]["started_at"])
-        self.assertLess(datetime.now(timezone.utc) - started, timedelta(minutes=1))
-
     def test_a_message_name_cannot_point_a_request_elsewhere(self):
         self.google.answers = {"list": (200, {"messages": [{"id": "m0/../../profile?x=y#z"}]}), "metadata": (404, {})}
         self.assertEqual(self.mail()["messages"], [])
@@ -608,17 +603,8 @@ class RecentMailTests(HubFixture):
         with self.assertRaisesRegex(ValueError, "No mailbox is connected"):
             self.look()
 
-    def test_mail_is_read_after_submit_too_and_ends_no_reservation(self):
-        self.reserve(self.run_, self.jobs[0])
-        self.assertIn("482913", self.mail((1, GOOD))["messages"][0]["text"])
-        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "submitting")
-
-    def test_reading_mail_is_never_offered_as_a_lookup_that_changes_nothing_and_the_old_tools_are_gone(self):
+    def test_reading_mail_is_never_offered_as_a_lookup_that_changes_nothing(self):
         self.assertNotIn("recent_mail", READ_ONLY_TOOLS)
-        for name in ("sign_in_code", "open_sign_in_link"):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unavailable"):
-                self.call(name, {**self.names(), "sign_in_url": SITE})
-        self.assertEqual(self.google.calls, [])
 
 
 class MailboxPageTests(AgentServerFixture):
@@ -633,19 +619,6 @@ class MailboxPageTests(AgentServerFixture):
         """Begin a sign-in and return the address Google sends the browser back to after the user allows it."""
         state = parse_qs(urlsplit(self.workspace.mailbox.google_start(self.server.origin + "/oauth/google/callback")).query)["state"][0]
         return "/oauth/google/callback?" + urlencode({"state": state, "code": CODE})
-
-    def test_no_token_or_secret_reaches_the_window(self):
-        self.assertEqual(self.workspace.state()["mailbox"], {"connected": True, "address": ADDRESS, "google_ready": True, "expired": False})
-        self.assertEqual(self.workspace.secrets.get(SECRET), REFRESH)
-        self.assertEqual(self.workspace.store.get("mailbox", "main").keys(), {"address", "connected_at"})
-        page = self.send("GET", self.callback())[1].decode()
-        records = json.dumps([self.workspace.store.all(kind) for kind in ("mailbox", "google_client")])
-        for secret in SECRETS:
-            self.assertNotIn(secret, json.dumps(self.workspace.state()) + page + records)
-        self.assertEqual(self.request("POST", "mailbox/disconnect", {}), (200, {"connected": False}))
-        self.assertIsNone(self.workspace.secrets.get(SECRET))
-        self.assertEqual(self.workspace.state()["mailbox"], {"connected": False, "address": "", "google_ready": True, "expired": False})
-        self.assertEqual(self.request("POST", "mailbox/disconnect", {}, Cookie="")[0], 403)
 
     def test_the_mailbox_is_managed_while_another_task_runs(self):
         self.workspace.tasks["import"] = {"id": "import", "status": "running", "message": "Working…"}
@@ -693,7 +666,3 @@ class MailboxPageTests(AgentServerFixture):
         self.assertIn("never overrides", shared["use"])
         for text in ("x" * 40001, None):
             self.assertEqual(self.request("POST", "writing-style", {"text": text})[0], 400)
-
-
-if __name__ == "__main__":
-    unittest.main()

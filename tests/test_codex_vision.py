@@ -9,6 +9,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from guard_call import run_guard
+
 AGENT = Path(__file__).resolve().parents[1] / "agent"
 CONTROL = "mcp__cua_repl__js"
 SCREEN = "await chrome.getScreenshot()"
@@ -28,12 +30,14 @@ class CodexVisionTests(unittest.TestCase):
         cls.addClassCleanup(workspace.cleanup)
         cls.env = {**os.environ, "APPLYDESK_DATA_DIR": workspace.name}
 
-    def check(self, code, name=CONTROL, allowed=False):
-        """A refusal must be explicit and must never echo the field's contents."""
+    def check(self, code, name=CONTROL, allowed=False, launch=False):
+        """A refusal must be explicit and must never echo the field's contents. With launch, the configured command is run."""
         self.assertRegex(name, self.guard["matcher"])
-        event = {"tool_name": name, "tool_input": {"code": code}}
-        result = subprocess.run(["/bin/sh", "-c", self.command], cwd=AGENT, input=json.dumps(event),
-                                text=True, capture_output=True, timeout=5, env=self.env)
+        event = json.dumps({"tool_name": name, "tool_input": {"code": code}})
+        if launch:
+            result = subprocess.run(["/bin/sh", "-c", self.command], cwd=AGENT, input=event, text=True, capture_output=True, timeout=5, env=self.env)
+        else:
+            result = run_guard(AGENT / ".codex/vision_guard.py", event, self.env["APPLYDESK_DATA_DIR"], cwd=AGENT)
         self.assertEqual(result.returncode, 0 if allowed else 2, code)
         self.assertEqual(result.stdout, "")
         self.assertEqual(bool(result.stderr), not allowed)
@@ -52,6 +56,11 @@ class CodexVisionTests(unittest.TestCase):
         self.check('await chrome.pressKey("super+shift+g"); ' + SCREEN, allowed=True)
         self.check(None, "mcp__applydesk__begin_job", allowed=True)
         self.check(None, "mcp__cua_repl__turn_ended", allowed=True)
+
+    def test_the_configured_command_starts_the_guard(self):
+        self.assertIn(".codex/vision_guard.py", self.command)
+        self.check(SCREEN, allowed=True, launch=True)
+        self.check('await chrome.typeText("private-value\\n"); ' + SCREEN, launch=True)
 
     def test_only_the_standalone_client_documentation_reload_is_permitted(self):
         """Compaction must work without adding any browser access to the reload."""

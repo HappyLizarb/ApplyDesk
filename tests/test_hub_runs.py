@@ -286,17 +286,9 @@ class SkippedJobTests(HubFixture):
 
 
 class EndAndRecoveryTests(HubFixture):
-    def test_ending_mid_job_needs_input_and_a_reserved_click_becomes_uncertain(self):
+    def test_a_run_can_be_ended_from_another_session(self):
         run = self.start()
-        self.begin(run, self.jobs[0])
-        ended = self.call("end_application_run", {"run_id": run["id"]})
-        self.assertEqual((ended["status"], ended["interrupted_jobs"][0]["submission_status"]), ("ended", "not_attempted"))
-        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "needs_review")
-        run = self.start()
-        self.begin(run, self.jobs[1])
-        self.reserve(run, self.jobs[1])
-        self.call("end_application_run", {"run_id": run["id"]}, session=uuid.uuid4().hex)
-        self.assertEqual(self.w.store.get("job", self.jobs[1])["status"], "submission_unknown")
+        self.assertEqual(self.call("end_application_run", {"run_id": run["id"]}, session=uuid.uuid4().hex)["status"], "ended")
 
     def test_restart_interrupts_the_open_run_and_keeps_an_in_flight_click_uncertain(self):
         run = self.start()

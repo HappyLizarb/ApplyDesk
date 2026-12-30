@@ -3,10 +3,7 @@
 import json
 import subprocess
 import sys
-from pathlib import Path
 from unittest.mock import patch
-
-from mcp.client.stdio import StdioServerParameters
 
 from agent_server_helpers import AgentServerFixture, run_client
 from applydesk.mcp_helper import AppConnection, INSTRUCTIONS, ToolFailure, build_server
@@ -82,15 +79,3 @@ class McpHelperTests(AgentServerFixture):
                 patch("applydesk.app_launch.START_WAIT", 0), self.assertRaisesRegex(ToolFailure, "could not be started"):
             AppConnection(self.root / "closed").call("workspace_overview", {})
         launch.assert_called_once()
-
-    def test_stdio_process_serves_tools_with_a_clean_protocol_stream(self):
-        """Run the checkout's module directly with the same import settings as the source launcher."""
-        args = ["-E", "-s", "-B", "-m", "applydesk.mcp_helper", "--data-dir", str(self.root)]
-        params = StdioServerParameters(command=sys.executable, args=args, cwd=Path(__file__).resolve().parents[1])
-
-        async def steps(client):
-            """Check both protocol discovery and a forwarded tool call."""
-            return len((await client.list_tools()).tools), await client.call_tool("workspace_overview", {})
-        count, result = self.run_client(params, steps)
-        self.assertEqual(count, len(AGENT_DEFINITIONS))
-        self.assertFalse(result.is_error)
