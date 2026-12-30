@@ -21,6 +21,11 @@ from .writing_style import read_style
 PROFILE_CHANGED = "Your profile changed after this form was filled. Check its answers."
 
 
+def _without_text(record):
+    """A file's record for the window, which asks every few seconds and reads a file's text only in its preview."""
+    return {key: value for key, value in record.items() if key not in ("text", "blocks", "letter_text")}
+
+
 class Workspace:
     """Share local storage and bounded background work across HTTP requests."""
 
@@ -50,13 +55,12 @@ class Workspace:
                 "jobs": [accounts.display(job) for job in self.store.all("job") if not job.get("removed_at")],
                 "employer_accounts": accounts.listing(),
                 "mailbox": self.mailbox.status(), "has_writing_style": bool(read_style(self)),
-                # The window asks every few seconds and reads a file's text only in its preview, so the text stays out.
-                "documents": [{key: value for key, value in record.items() if key not in ("text", "blocks", "letter_text")}
-                              for record in self.docs.list_documents()],
+                "documents": [_without_text(record) for record in self.docs.list_documents()],
                 "uploads": [{key: record.get(key) for key in ("id", "kind", "filename", "title")}
                             for record in self.docs.manifest.copy().values() if record["kind"] != "document"],
-                "resumes": self.resumes.list(),
-                "run_open": bool(self.agent.runs.open_run()), "tasks": tasks}
+                "resumes": [_without_text(record) for record in self.resumes.list()],
+                "run_open": bool(self.agent.runs.open_run()),
+                "tasks": [{**task, "result": _without_text(task["result"])} if "result" in task else task for task in tasks]}
 
     def save_profile(self, data):
         """Save confirmed facts; forms already filled with the earlier answers need the user's check."""

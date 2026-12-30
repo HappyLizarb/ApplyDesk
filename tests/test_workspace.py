@@ -130,7 +130,8 @@ class HttpBoundaryTests(AgentServerFixture):
         self.assertEqual((task["id"], task["status"], task["result"]["id"]), ("import", "done", resume["id"]))
         self.assertEqual((resume["filename"], resume["kind"], resume["category"]), (upload["filename"], "resume", "General"))
         self.assertEqual(self.window("GET", "/asset/" + resume["source_path"]), (200, content))
-        for private in (str(self.root), str(self.root.resolve())):
+        # The window asks for its state every few seconds, so neither a resume's row nor the finished task carries the file's text.
+        for private in (str(self.root), str(self.root.resolve()), "Alex Sample"):
             self.assertNotIn(private, json.dumps(state))
         self.assertEqual(self.window("POST", "/api/import", {**upload, "kind": "profile"}), (200, {"task": "import"}))
         (task,) = self.finished()["tasks"]
