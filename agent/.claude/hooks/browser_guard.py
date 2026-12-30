@@ -14,8 +14,10 @@ staged = runpy.run_path(str(Path(__file__).resolve().parents[2] / "staged_upload
 
 CHROME = "mcp__claude-in-chrome__"
 QUERIES = ("resume file upload input", "transcript file upload input", "cover letter file upload input")
-# The tools that settings.json turns off because they read or script a page. A batch must not bring them back.
-PAGE_TOOLS = {"read_page", "get_page_text", "form_input", "javascript_tool", "read_console_messages", "read_network_requests"}
+# The tools that settings.json turns off because they read or script a page, or attach a picture that ApplyDesk never staged.
+# A batch must not bring them back.
+OFF_TOOLS = {"upload_image", "read_page", "get_page_text", "form_input", "javascript_tool", "read_console_messages",
+             "read_network_requests"}
 REFUSAL = ("Refused. Call find or file_upload on its own, not in a batch. find accepts only these queries: "
            + ", ".join(f'"{query}"' for query in QUERIES) + ". file_upload accepts only one file path, exactly as "
            "begin_job, refresh_job or write_cover_letter returned it for a job in progress. A batch may not carry a tool that "
@@ -35,8 +37,8 @@ def allowed(call):
     if name == "browser_batch":
         actions = data["actions"]
         actions = json.loads(actions) if isinstance(actions, str) else actions
-        # However a name is spelled: neither limited tool, no batch inside a batch, and no page tool.
-        barred = {"find", "file_upload", "browser_batch", *PAGE_TOOLS}
+        # However a name is spelled: neither limited tool, no batch inside a batch, and no tool that is turned off.
+        barred = {"find", "file_upload", "browser_batch", *OFF_TOOLS}
         return all(action["name"].rsplit("__", 1)[-1].strip().lower() not in barred for action in actions)
     return False
 

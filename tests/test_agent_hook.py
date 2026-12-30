@@ -204,7 +204,7 @@ class BrowserGuardTests(HubFixture):
         """The settings' deny list names each tool on its own; inside a batch only this hook sees them."""
         deny = json.loads((AGENT / "settings.json").read_text())["permissions"]["deny"]
         page_tools = [name.removeprefix(CHROME) for name in deny if name.startswith(CHROME)]
-        self.assertEqual(len(page_tools), 6)
+        self.assertEqual(len(page_tools), 7)
         click = {"name": "computer", "input": {"action": "screenshot"}}
         for tool in page_tools:
             for name in (tool, CHROME + tool, tool.upper(), f" {tool} "):
@@ -248,8 +248,11 @@ class AgentSettingsTests(unittest.TestCase):
         # Claude Code blocks a call only on exit code 2, so a hook that cannot even start must end with it too.
         self.assertTrue(command.startswith("python3 -I ") and command.endswith(" || exit 2"), command)
         deny = self.settings["permissions"]["deny"]
-        for tool in ("read_page", "get_page_text", "form_input", "javascript_tool"):
+        for tool in ("read_page", "get_page_text", "form_input", "javascript_tool", "upload_image"):
             self.assertIn(CHROME + tool, deny)
+        # The Claude desktop app offers a terminal and a browser of its own, which Bash and the Chrome names do not cover.
+        for server in ("mcp__terminal", "mcp__Claude_Browser", "mcp__computer-use"):
+            self.assertIn(server, deny)
         for folder in ("~/Library/Application Support/ApplyDesk*/**", "~/Library/Keychains/**", "~/.ssh/**"):
             self.assertIn(f"Read({folder})", deny)
 

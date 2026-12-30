@@ -118,10 +118,11 @@ with `/chrome`. For large trackers and documents, set `MAX_MCP_OUTPUT_TOKENS=600
 Claude Code. In `/mcp`, select `claude-in-chrome` and check **View tools** against the restrictions below.
 
 `.claude/settings.json` allows every ApplyDesk tool without a prompt. It blocks Claude Code's
-shell, file-editing and web tools, native computer use, and the Claude in Chrome tools that read
-a page's code or structure. Employers can hide honeypot fields that people never see, so Claude
-works only from what a screenshot shows. The blocked Chrome tool names come from Claude in
-Chrome and may change. Add any new tools that expose page structure to the `deny` list.
+shell, file-editing and web tools, native computer use, the terminal and built-in browser of the
+Claude desktop app, and the Claude in Chrome tools that read a page's code or structure or attach
+a screenshot. Employers can hide honeypot fields that people never see, so Claude works only from
+what a screenshot shows. The blocked tool names come from Claude in Chrome and the desktop app and
+may change. Add any new tools that expose page structure or run commands to the `deny` list.
 
 Attaching a file needs one lookup, because the upload tool only accepts an element reference.
 `find` is therefore allowed, but a hook in `.claude/hooks` permits only the fixed queries
