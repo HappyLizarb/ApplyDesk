@@ -41,15 +41,17 @@ class ResumeTests(EmptyWorkspace):
 
     def test_two_resumes_may_be_for_the_same_job_and_only_filled_forms_are_flagged(self):
         first, second = self.upload(), self.upload("New.pdf")
-        self.details(first, "Engineering")
+        self.details(first, "Engineering", levels=["Senior"])
         filled, submitted = self.w.store.add_job("https://example.test/job"), self.w.store.add_job("https://example.test/submitted")
         self.w.store.job(filled["id"], resume_id=first["id"], status="manual_review")
         self.w.store.job(submitted["id"], resume_id=first["id"], status="submitted")
-        self.details(first, "Engineering")
+        self.details(first, "Engineering", levels=["Senior"])
         self.assertEqual(self.w.store.get("job", filled["id"])["status"], "manual_review")
-        self.details(second, "Engineering")
+        self.details(second, "Engineering", levels=["Senior", "Entry level"])
         self.assertEqual([row["id"] for row in self.w.resumes.list()], [first["id"], second["id"]])
-        self.assertEqual([role["name"] for role in self.w.profile()["industries"]], ["Engineering"])
+        profile = self.w.profile()
+        self.assertEqual([role["name"] for role in profile["industries"]], ["Engineering", "Engineering"])
+        self.assertEqual(profile["preferences"]["levels"], ["Senior", "Entry level"])
         self.assertIn("resume preferences changed", self.w.store.get("job", filled["id"])["exceptions"][0])
         self.assertEqual(self.w.store.get("job", submitted["id"])["status"], "submitted")
 
@@ -225,6 +227,8 @@ class ReplacedResumeTests(HubFixture):
             self.begin(run, self.jobs[0], resume_id=newer["id"])
 
     def test_a_resume_deleted_during_a_run_is_not_replaced_by_another(self):
+        self.document("other", "resume")
+        self.w.resumes.add("other")
         run = self.start()
         DocumentDeletion(self.w).delete({"document_id": "resume"})
         with self.assertRaisesRegex(ValueError, "no longer available"):

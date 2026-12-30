@@ -45,11 +45,11 @@ async function routeRequest(route, fixture) {
 async function routeWrite(route,fixture,url) {
   const request=route.request();
   const data = request.postDataJSON();
+  fixture.writes.push({path: url.pathname, data});
   if (url.pathname === '/api/profile') {
     fixture.data.profile={...data,revision:(fixture.data.profile.revision||0)+1};
     return route.fulfill({json:fixture.data.profile});
   }
-  fixture.writes.push({path: url.pathname, data});
   // A resume import is a background task. A replacement takes the earlier file's row and keeps what the row says it is for.
   if (url.pathname === '/api/import' && data.kind === 'resume') {
     const id='upload-'+fixture.writes.length;

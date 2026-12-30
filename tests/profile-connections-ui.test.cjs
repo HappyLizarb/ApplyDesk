@@ -9,7 +9,7 @@ data.profile.revision=4;
 data.profile.preferences.minimum_salary='80000';
 data.mailbox=mailbox();data.has_writing_style=false;
 const fixture={data,writes:[],style:'',refuse:'',refuseStyle:'',hold:null};
-const guide='</textarea><b>Write plainly.</b>',address='alex+<b>x</b>@example.test';
+const guide='</textarea><b>Write plainly.</b>',address='alex+<b>"x"</b>@example.test';
 const client={installed:{client_id:'1-synthetic.apps.googleusercontent.com',client_secret:'synthetic'}};
 const pronouns='xe/xem & "they" <any>';
 const signIn=['/oauth/google/start','applydesk-google','popup,width=520,height=720'];
@@ -77,6 +77,7 @@ async function referralChecks(page) {
   assert.equal(await salary.inputValue(),'95,000');
   assert.equal(await page.getByLabel('Pronouns',{exact:true}).inputValue(),pronouns);
   assert.equal(await page.getByPlaceholder('Referrer’s name').inputValue(),'Sam <Test>');
+  fixture.writes.length=0;  // From here on, only the email connection may write.
 }
 
 // One click asks for Google's window at once, with no dialog and no request first; the button follows once the sign-in is saved.
