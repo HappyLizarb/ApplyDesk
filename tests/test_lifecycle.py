@@ -157,6 +157,13 @@ class StartupTests(unittest.TestCase):
         self.assertTrue(third.acquired)
         third.close()
 
+    def test_a_helper_looking_at_the_lock_does_not_stop_a_launch(self):
+        """The agent's helper holds the lock for a few microseconds to see whether the app runs, also while it starts."""
+        with patch("applydesk.lifecycle.fcntl.flock", side_effect=[BlockingIOError, None]):
+            instance = LocalInstance(self.root)
+        self.addCleanup(instance.close)
+        self.assertTrue(instance.acquired)
+
     def test_a_source_checkout_finds_the_launcher_it_built(self):
         module = self.root / "applydesk/lifecycle.py"
         with patch.dict("os.environ"), patch("applydesk.lifecycle.__file__", str(module)):

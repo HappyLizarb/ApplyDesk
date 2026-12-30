@@ -54,12 +54,16 @@ class LocalInstance:
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.handle = (self.root / "session.lock").open("a+")
-        try:
-            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.acquired = False
+        for _ in range(5):  # The agent's helper takes this lock for an instant to see whether the app runs.
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                time.sleep(.01)
+                continue
             self.acquired = True
             self.handle.truncate(0)  # The last launch's address is dead, and nothing may read it as this one's.
-        except BlockingIOError:
-            self.acquired = False
+            break
 
     def existing_url(self):
         """Use only the local launch URL saved by the running instance."""
