@@ -103,6 +103,24 @@ async function layoutChecks(browser,fixture) {
   await page.close();
 }
 
+// The agent's work redraws the table; a long one stays where the user scrolled it until they ask for another list.
+async function scrollChecks(browser) {
+  const fixture={data:workspace(),writes:[]},[base]=fixture.data.jobs;
+  fixture.data.jobs=Array.from({length:60},(_,index)=>({...base,id:'job-'+index,title:'Role '+index,status:'new'}));
+  const page=await browser.newPage({viewport:{width:1440,height:800}});
+  await page.route('**/*',request=>routeRequest(request,fixture));
+  await page.goto(origin+'/#applications');
+  const table=page.locator('.table-wrap'),place=()=>table.evaluate(node=>node.scrollTop);
+  await table.evaluate(node=>{node.scrollTop=700;});
+  fixture.data.jobs[0].status='submitted';
+  await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  assert.equal(await page.locator('[data-filter="submitted"] .tab-count').textContent(),'1');
+  assert.equal(await place(),700);
+  await page.click('[data-filter="new"]');
+  assert.equal(await place(),0);
+  await page.close();
+}
+
 // No employer, signed-in account or personal workspace is accessed by this browser check.
 const data=fixture();
 browserTest('Job selection, filtering, polling, removal and header alignment',
@@ -118,5 +136,5 @@ browserTest('Job selection, filtering, polling, removal and header alignment',
     await page.reload();await status.waitFor();assert.equal(await status.inputValue(),'needs_review');
     await status.selectOption('new');
     await selectionChecks(page,data);await pollingChecks(page,data);await removalChecks(page,data);
-    await layoutChecks(browser,data);
+    await layoutChecks(browser,data);await scrollChecks(browser);
   });

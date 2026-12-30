@@ -16,6 +16,9 @@ export function renderApplications(root) {
   const focusedAll=document.activeElement===root.querySelector('#select-all-jobs');
   const search=root.querySelector('#search-jobs');
   const selection=document.activeElement===search?[search.selectionStart,search.selectionEnd]:null;
+  // The agent's work redraws the table again and again. The same list stays where the user scrolled it.
+  const listed=JSON.stringify([state.filter,state.query]),table=root.querySelector('.table-wrap');
+  const place=table?.dataset.listed===listed?[table.scrollLeft,table.scrollTop]:[0,0];
   const jobs=state.data.jobs;
   if(selectedJobs.size){
     const jobIds=new Set(jobs.map(job=>job.id));
@@ -27,8 +30,9 @@ export function renderApplications(root) {
   const shown=(grouped[state.filter]||[]).filter(job=> `${job.company} ${job.title}`.toLowerCase().includes(query));
   root.innerHTML=`<header class="page-head"><h1>Applications</h1><div class="actions"><button id="remove-jobs" class="danger" hidden></button><button id="add-job">${icon('plus')}Add link</button></div></header>
     <section class="applications-panel"><div class="toolbar"><div class="tabs" role="group" aria-label="Application status filter">${filters.map(([key,label])=>`<button data-filter="${key}" class="${state.filter===key?'active':''}" aria-pressed="${state.filter===key}">${label}<span class="tab-count">${grouped[key]?.length||0}</span></button>`).join('')}</div><div class="search-wrap">${icon('search')}<input class="search" id="search-jobs" placeholder="Search applications" aria-label="Search applications" value="${h(state.query)}"></div></div>
-    <div class="table-wrap"><table aria-label="Applications"><thead><tr>${['Company','Role','Compensation','Cover letter','Account','Status'].map(name=>`<th scope="col">${name}</th>`).join('')}<th scope="col" class="job-selection"><input id="select-all-jobs" type="checkbox" aria-label="Select/unselect all shown applications" title="Select/unselect all shown applications"></th></tr></thead><tbody>${shown.map(job=>jobRow(job,documents)).join('')}</tbody></table>${!shown.length?emptyState(jobs.length):''}</div>
+    <div class="table-wrap" data-listed="${h(listed)}"><table aria-label="Applications"><thead><tr>${['Company','Role','Compensation','Cover letter','Account','Status'].map(name=>`<th scope="col">${name}</th>`).join('')}<th scope="col" class="job-selection"><input id="select-all-jobs" type="checkbox" aria-label="Select/unselect all shown applications" title="Select/unselect all shown applications"></th></tr></thead><tbody>${shown.map(job=>jobRow(job,documents)).join('')}</tbody></table>${!shown.length?emptyState(jobs.length):''}</div>
     <div class="table-footer">${shown.length} of ${jobs.length} applications</div></section>`;
+  root.querySelector('.table-wrap').scrollTo(...place);
   bindSelection(root);
   root.querySelector('#add-job').onclick=addJob;
   root.querySelector('[data-find-first]')?.addEventListener('click',findJobs);
