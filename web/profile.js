@@ -26,6 +26,9 @@ const disclosures=[...yesNo,['decline','Prefer not to disclose']];
 const disciplinaryKinds=[['','Not specified'],['academic','Academic'],['workplace','Workplace'],['both','Both']];
 const usStates=['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'District of Columbia', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming'];
 let draft=null;
+// The veteran answer as this page last knew it to be saved; it is the one answer here that the agent can record.
+let savedService;
+const serviceAnswer=()=>state.data.profile.preferences.veteran_service||'unknown';
 
 // Native labeled controls keep the canonical profile editable without hidden guesses.
 function field(name,key,value,options=null) {
@@ -143,6 +146,7 @@ function readRow(form,values,section,index,fields,node) {
 // Confirmation is reset by edits, so a previous confirmation cannot approve new facts.
 export function renderProfile(root) {
   const profile=draft||state.data.profile;
+  savedService=serviceAnswer();
   root.innerHTML=`<div class="page-head"><h1>Profile</h1><a class="small" href="/api/profile/export" download="applydesk-profile.json">Export JSON</a></div>
     <form id="profile-form"><section class="panel"><div class="panel-heading"><div><h2>Personal details</h2></div>${confirmationTag}</div>
     ${identityGroups.map(group=>identityGroup(group,profile.identity)).join('')}${informationMarkup(profile.preferences,profile.identity)}${disclosuresMarkup(profile.preferences)}${sectionMarkup('websites',profile,true)}
@@ -160,6 +164,17 @@ export function renderProfile(root) {
   form.addEventListener('change',event=>captureProfileEdit(event,form));
   form.addEventListener('submit',event=>{event.preventDefault();saveProfile(form,root);});
   form.addEventListener('click',event=>handleProfileClick(event,form,root));
+}
+
+// Show an answer the agent recorded meanwhile, unless the user changed it here, so that the next save keeps it.
+export function syncProfile() {
+  const earlier=savedService,answer=serviceAnswer();savedService=answer;
+  if(earlier===undefined||earlier===answer)return;
+  if(draft?.preferences.veteran_service===earlier)draft.preferences.veteran_service=answer;
+  const form=document.querySelector('#profile-form'),select=form?.elements.namedItem('veteran_service');
+  if(select?.value!==earlier)return;
+  select.value=answer;
+  form.querySelector('[data-protected-veteran]').hidden=answer==='no';
 }
 
 // Every major section shows saved confirmation; unsaved edits remain drafts until saved.

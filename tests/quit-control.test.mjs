@@ -31,7 +31,7 @@ beforeEach(async()=>{
   const dependencies={state,refresh:()=>new Promise(()=>{}),
     toast:message=>errors.push(message),api:async(path,data)=>{
       calls.push({path,data});return shutdown();
-    },renderApplications(){},renderProfile(){},renderAccounts(){},updateAccounts(){},syncConnections(){}};
+    },renderApplications(){},renderProfile(){},renderAccounts(){},updateAccounts(){},syncConnections(){},syncProfile(){}};
   const module=new SourceTextModule(source,{context});
   await module.link(()=>new SyntheticModule(Object.keys(dependencies),function(){
     for(const [name,value] of Object.entries(dependencies))this.setExport(name,value);

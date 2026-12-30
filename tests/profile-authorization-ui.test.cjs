@@ -279,6 +279,29 @@ async function raceChecks(page,fixture) {
   assert.equal(await ethnicity.inputValue(),'Custom <origin>');
 }
 
+// The agent can record one answer that this form shows. It appears here and is not undone by the next save.
+async function agentAnswerChecks(page,fixture) {
+  const service=page.locator('[name=veteran_service]'),protectedStatus=page.locator('[name=veteran]'),skills=page.locator('[name="skills"]');
+  const record=async answer=>{
+    const {profile}=fixture.data;
+    fixture.data.profile={...profile,revision:profile.revision+1,preferences:{...profile.preferences,veteran_service:answer}};
+    await page.evaluate(()=>import('/ui.js').then(module=>module.refresh()));
+  };
+  await record('unknown');await page.reload();
+  await skills.fill('Unsaved skill');
+  await record('no');
+  assert.equal(await service.inputValue(),'no');
+  assert.equal(await protectedStatus.isVisible(),false);
+  await page.locator('#profile-form [type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
+  assert.equal(fixture.data.profile.preferences.veteran_service,'no');
+  assert.deepEqual(fixture.data.profile.skills,['Unsaved skill']);
+  // An answer the user is changing at that moment is theirs.
+  await service.selectOption('decline');
+  await record('yes');
+  assert.equal(await service.inputValue(),'decline');
+}
+
 // Browser state stays isolated from the installed application and all provider accounts.
 const fixture={data:workspace(),writes:[]};
 fixture.data.profile.revision=1;
@@ -291,5 +314,5 @@ browserTest('Authorization disclosures, profile changes, saving and responsive d
     assert.deepEqual(await page.locator('[data-profile-confirmation]').allTextContents(),chips('Draft'));
     await confirmationChecks(page);await statusChecks(page,fixture);await clearanceChecks(page,fixture);await nationalChecks(page);
     await clearingChecks(page);await visualChecks(page);await veteranChecks(page,fixture);
-    await raceChecks(page,fixture);await pronounChecks(page);
+    await raceChecks(page,fixture);await pronounChecks(page);await agentAnswerChecks(page,fixture);
   });
