@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def main():
     if not args.no_open:
         try:
             open_window(window_url(server.launch_url), instance.root)
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:  # The last: the window helper took too long.
             print("ApplyDesk's service is ready; its window could not be focused: " + str(error), flush=True)
     print("ApplyDesk running. Use Quit ApplyDesk, or press Control-C here.", flush=True)
     try:

@@ -2,11 +2,12 @@
 
 import os
 import signal
+import subprocess
 import tempfile
 import threading
 import unittest
-from applydesk.lifecycle import CHROME, LocalInstance, close_window, focus_window, interface_process, launcher_path, open_window
 from applydesk.mcp_helper import AppConnection
+from applydesk.lifecycle import CHROME, LocalInstance, close_window, focus_window, interface_process, launcher_path, open_window
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,15 +65,16 @@ class LifecycleTests(unittest.TestCase):
 
 class StartupTests(unittest.TestCase):
     def test_window_focus_failure_keeps_service_available(self):
-        """A locked or unavailable desktop must not kill the local application service."""
+        """A locked or unavailable desktop, or a window helper that takes too long, must not kill the local application service."""
         import run
         args = SimpleNamespace(data_dir=Path("/tmp/fixture"), no_open=False, port=0)
-        with patch.object(run.argparse.ArgumentParser, "parse_args", return_value=args), patch.object(run.sys, "platform", "darwin"):
-            with patch.object(run, "LocalInstance"), patch.object(run, "Workspace"), patch.object(run, "AppServer") as server:
-                server.return_value.launch_url = self.url
-                with patch.object(run, "open_window", side_effect=RuntimeError("Window not visible")) as window, patch.object(run, "close_workspace"), patch("builtins.print"):
-                    run.main()
-        server.return_value.serve_forever.assert_called_once()
+        for problem in (RuntimeError("Window not visible"), subprocess.TimeoutExpired("ApplyDesk", 5)):
+            with patch.object(run.argparse.ArgumentParser, "parse_args", return_value=args), patch.object(run.sys, "platform", "darwin"):
+                with patch.object(run, "LocalInstance"), patch.object(run, "Workspace"), patch.object(run, "AppServer") as server:
+                    server.return_value.launch_url = self.url
+                    with patch.object(run, "open_window", side_effect=problem) as window, patch.object(run, "close_workspace"), patch("builtins.print"):
+                        run.main()
+            server.return_value.serve_forever.assert_called_once()
         self.assertNotIn("synthetic", window.call_args.args[0])  # Chrome's command line is visible to other programs.
 
     def setUp(self):
@@ -142,14 +144,14 @@ class StartupTests(unittest.TestCase):
             self.assertFalse(second.acquired)
             first.publish(self.url)
             self.assertEqual(second.existing_url(), self.url)
-        finally:
-            first.close()
             first.close()
             # The next launch holds the lock before it serves: the address of the last one must not be read as its own.
             first = LocalInstance(self.root)
             self.assertTrue(first.acquired)
             self.assertIsNone(second.existing_url())
             self.assertIsNone(AppConnection(self.root).published())
+        finally:
+            first.close()
             second.close()
         third = LocalInstance(self.root)
         self.assertTrue(third.acquired)
