@@ -203,6 +203,7 @@ class PortalAccountTests(HubFixture):
         with self.assertRaises(ValueError):
             self.report("reset_password")
         self.assertNotIn("password", self.request())
+        self.assertEqual(self.accounts.reveal({"id": self.accounts.listing()[0]["id"]})["password"], "synthetic-existing")
 
     def test_missing_reset_secret_never_replaces_the_working_password(self):
         """A missing replacement still requires a user check and leaves the saved login intact."""

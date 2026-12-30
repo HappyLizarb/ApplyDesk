@@ -264,8 +264,9 @@ async function fileEditChecks(page,fixture) {
   assert.equal(await city.inputValue(),'Example City');
 }
 
-// Save the profile and wait until the page says so.
+// Save the profile and wait until the page says so. The message of an earlier save must not count for this one.
 async function saveProfile(page) {
+  await page.evaluate(()=>{document.querySelector('#toast').textContent='';});
   await page.locator('#profile-form [type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Changes saved'));
 }
