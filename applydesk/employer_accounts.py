@@ -150,24 +150,26 @@ class EmployerAccounts:
     def _save_correction(self, record, password, origin=None):
         """Invalidate outstanding reports and apply the user's manual correction to every related job."""
         record.pop("issued", None)
+        obsolete = []  # Passwords that no record names once this correction is saved.
         if origin is not None:
             # A job dialog can change the origin. Reserve it before any secret write, even if that write fails.
             record["claimed_origins"] = sorted({*record.get("claimed_origins", []), record["origin"], origin})
             if record["origin"] != origin:
                 record.pop("realm", None)
+                obsolete.append(record["secret_key"])
                 record.update(origin=origin, secret_key="employer-account:" + uuid.uuid4().hex, has_password=False)
             self.store.put("employer_account", record["id"], record)
 
-        pending = None
         if password:
             self.w.secrets.set(record["secret_key"], str(password))
             record.update(has_password=True, status="saved")
-            pending = record.pop("reset_key", None)
+            obsolete.append(record.pop("reset_key", None))
         elif origin is not None:
             record["has_password"] = bool(self.w.secrets.get(record["secret_key"]))
+            obsolete.clear()  # Without a new password nothing was replaced.
         self.store.put("employer_account", record["id"], record)
-        if pending:
-            self.w.secrets.delete(pending)
+        for key in filter(None, obsolete):
+            self.w.secrets.delete(key)
         for job in self._related(record["id"]):
             self._attach(job, record)
 

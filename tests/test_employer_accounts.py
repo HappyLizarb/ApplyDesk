@@ -165,6 +165,12 @@ class EmployerAccountTests(EmployerAccountFixture):
             self.saved_account(account_origin="https://new.example.test", password="")
         self.assertEqual(self.accounts.display(self.first)["account_origin"], self.origin)
 
+    def test_an_origin_change_leaves_no_password_of_the_earlier_site_behind(self):
+        self.saved_account()
+        self.saved_account(account_origin="https://new.example.test", password="synthetic-new")
+        record, = self.store.all("employer_account")
+        self.assertEqual(self.secrets.values, {record["secret_key"]: "synthetic-new"})
+
     def test_unknown_employer_cannot_reserve_signup(self):
         unknown = self.job("unknown-role", "")
         with self.assertRaises(ValueError):
