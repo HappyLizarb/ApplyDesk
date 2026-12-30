@@ -166,8 +166,9 @@ class SeveralJobsTests(HubFixture):
             self.begin(run, job_id)
         self.reserve(run, jobs[2])
         ended = self.call("end_application_run", {"run_id": run["id"]})
-        self.assertEqual([(item["job_id"], item["submission_status"]) for item in ended["interrupted_jobs"]],
-                         [(jobs[0], "not_attempted"), (jobs[1], "not_attempted"), (jobs[2], "submission_unknown")])
+        self.assertEqual([(item["job_id"], item["submission_status"], item["receipt_confirmed"]) for item in ended["interrupted_jobs"]],
+                         [(jobs[0], "not_attempted", False), (jobs[1], "not_attempted", False), (jobs[2], "submission_unknown", False)])
+        self.assertEqual([ended[key + "_count"] for key in ("attempted", "uncertain", "submitted", "remaining")], [1, 1, 0, 2])
         self.assertEqual([self.w.store.get("job", job_id)["status"] for job_id in jobs],
                          ["needs_review", "needs_review", "submission_unknown"])
         self.assertEqual((ended["in_progress"], self.w.staging.root.exists()), ([], False))
