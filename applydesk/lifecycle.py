@@ -57,6 +57,7 @@ class LocalInstance:
         try:
             fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.acquired = True
+            self.handle.truncate(0)  # The last launch's address is dead, and nothing may read it as this one's.
         except BlockingIOError:
             self.acquired = False
 

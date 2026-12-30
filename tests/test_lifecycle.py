@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from applydesk.lifecycle import CHROME, LocalInstance, close_window, focus_window, interface_process, launcher_path, open_window
+from applydesk.mcp_helper import AppConnection
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -143,6 +144,12 @@ class StartupTests(unittest.TestCase):
             self.assertEqual(second.existing_url(), self.url)
         finally:
             first.close()
+            first.close()
+            # The next launch holds the lock before it serves: the address of the last one must not be read as its own.
+            first = LocalInstance(self.root)
+            self.assertTrue(first.acquired)
+            self.assertIsNone(second.existing_url())
+            self.assertIsNone(AppConnection(self.root).published())
             second.close()
         third = LocalInstance(self.root)
         self.assertTrue(third.acquired)
