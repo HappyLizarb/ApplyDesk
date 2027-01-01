@@ -20,6 +20,7 @@ from .tool_catalog import AGENT_DEFINITIONS, READ_ONLY_TOOLS, input_schema
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/ApplyDesk"
 CALL_TIMEOUT = 200  # Seconds, including PDF generation and page previews.
 MAX_RESPONSE = 16 * 1024 * 1024
+LONG_LINE = 500  # Characters. A saved job or a profile fact usually stays on one line.
 NOT_RUNNING = "ApplyDesk is not running for this data folder and could not be started. Open ApplyDesk, then try again."
 # Agents may read only the first 512 characters, so the first paragraph stands alone.
 INSTRUCTIONS = ("First call application_rules with topic workflow. Profile, uploads and tracker need no browser. "
@@ -105,9 +106,19 @@ def _read_json(response):
     return value
 
 
+def _in_lines(value):
+    """JSON with long objects and lists broken over lines. Cursor saves a long reply to a file it can only page by line."""
+    flat = json.dumps(value, ensure_ascii=False)
+    if len(flat) <= LONG_LINE or not isinstance(value, (dict, list)):
+        return flat
+    if isinstance(value, list):
+        return "[\n" + ",\n".join(map(_in_lines, value)) + "\n]"
+    return "{\n" + ",\n".join(f"{json.dumps(key, ensure_ascii=False)}: {_in_lines(item)}" for key, item in value.items()) + "\n}"
+
+
 def _text_result(value, is_error=False):
     """Wrap a JSON-serializable value as one text content block."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = value if isinstance(value, str) else _in_lines(value)
     return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=is_error)
 
 

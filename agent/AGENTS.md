@@ -2,6 +2,7 @@
 
 1. Before anything else, call `application_rules` with topic `workflow`. Read and follow each
    topic it names before that step. Verify the installed vision guard is trusted in `/hooks`.
+   In Cursor, follow the Cursor section below instead.
 2. Use screenshots only in the user's signed-in Chrome. Never read the DOM, an accessibility tree,
    page text, page code or logs. Never use selectors, element IDs, page scripts or developer tools.
    Never use a shell, edit files, or read ApplyDesk's data folder. If the guard or visual tools
@@ -90,3 +91,22 @@ await chrome.scroll([500,400],"down",1); await chrome.getScreenshot()
 await chrome.typeText("Example"); await chrome.getScreenshot()
 await chrome.pressKey("super+t"); await chrome.getScreenshot()
 ```
+
+## Cursor
+
+Before browsing, call `browser_tabs` from `cursor-ide-browser` with action `list`. The guard must
+refuse it. If it answers, the guard is not running, so stop and tell the user.
+Cursor saves a long ApplyDesk reply to a file. Read all of it in parts by line, or search it by company or ID.
+
+Work alone, one job at a time, with the `cursor-computer-use` tools on Google Chrome. Find it with
+`computer_apps` or `computer_resolve_app` and bundle ID `com.google.Chrome`. ApplyDesk's own window
+is also listed as Google Chrome and the guard refuses it. If no other Chrome is listed, ask the
+user to open theirs. Confirm a blank tab is active before the first action. Pass Chrome's app target and take a `computer_screenshot` after
+every action. Use only `computer_click`, `computer_move`, `computer_scroll`, `computer_type`,
+`computer_key` and `computer_wait`. Never use element or snapshot IDs, `computer_app_state`,
+`computer_app_action`, `computer_set_value`, `computer_drag` or `computer_start_control`.
+
+Keys are `cmd+l`, `cmd+t`, `cmd+w`, `cmd+a`, `cmd+shift+g`, `Return`, `Escape`, `BackSpace` and
+`Delete`. Return is allowed only in the address bar and native picker. Text is one line at a time.
+In the native picker, press `cmd+shift+g` and type the exact staged path for this job. The guard
+refuses any other path but cannot see a file clicked in the picker, so check the attached filename.

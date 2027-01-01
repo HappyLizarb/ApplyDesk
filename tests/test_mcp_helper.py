@@ -6,7 +6,7 @@ import sys
 from unittest.mock import patch
 
 from agent_server_helpers import AgentServerFixture, run_client
-from applydesk.mcp_helper import AppConnection, INSTRUCTIONS, ToolFailure, build_server
+from applydesk.mcp_helper import AppConnection, INSTRUCTIONS, ToolFailure, _text_result, build_server
 from applydesk.tool_catalog import AGENT_DEFINITIONS, READ_ONLY_TOOLS
 
 
@@ -41,6 +41,17 @@ class McpHelperTests(AgentServerFixture):
         call.assert_called_once_with(self.connection.session_id, "workspace_overview", {})
         self.assertFalse(result.is_error)
         self.assertEqual(set(json.loads(result.content[0].text)), {"jobs", "documents", "application_runs", "open_run"})
+
+    def test_long_replies_break_into_lines_without_changing_their_content(self):
+        """Cursor saves a long reply to a file that it can page only by line; each saved job stays on a line of its own."""
+        jobs = [{"id": f"{number:032x}", "company": "Exämple", "title": "Engineer", "status": "new"} for number in range(2000)]
+        reply = {"open_run": None, "jobs": jobs, "documents": []}
+        text = _text_result(reply).content[0].text
+        self.assertEqual(json.loads(text), reply)
+        self.assertLess(max(map(len, text.splitlines())), 501)
+        self.assertEqual(sum('"company": "Exämple"' in line for line in text.splitlines()), len(jobs))
+        for short in ({"topic": "workflow"}, [], "plain text"):
+            self.assertEqual(len(_text_result(short).content[0].text.splitlines()), 1)
 
     def test_app_refusals_and_unknown_tools_become_tool_errors(self):
         agreement = {"facts": [{"text": "Yes", "kind": "application_agreement", "basis": "Guess"}], "retract_ids": []}

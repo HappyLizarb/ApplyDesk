@@ -28,7 +28,7 @@ launcher. From the repository root, choose one command.
 | [Codex CLI](https://developers.openai.com/codex/mcp/) | `./agent/start.sh codex` | `.codex/config.toml`, `AGENTS.md` |
 | [Claude Code](https://code.claude.com/docs/en/mcp) | `./agent/start.sh claude --chrome` | `.mcp.json`, `.claude/` |
 | Antigravity CLI | `./agent/start.sh agy --settings ./antigravity-settings.json` | `.agents/mcp_config.json`, `antigravity-settings.json` |
-| Cursor | Open the `agent/` folder as the project | `.cursor/mcp.json`, `AGENTS.md` |
+| Cursor | Open the `agent/` folder as the project. Check that `vision_guard.py` is listed under **Customize** → **Hooks** | `.cursor/mcp.json`, `.cursor/hooks.json`, `AGENTS.md` |
 
 The default workspace is `~/Library/Application Support/ApplyDesk`. Quit an older build first
 if it is using that folder. The helper connects to the service already running for the chosen
