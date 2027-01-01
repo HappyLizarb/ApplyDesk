@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from applydesk.tool_catalog import AGENT_DEFINITIONS
+
 AGENT = Path(__file__).resolve().parents[1] / "agent"
 CHROME = {"scope": "app", "pid": 42, "target_id": "chrome"}
 POINT = {"target": CHROME, "x": 10, "y": 20, "coordinate_token": "t"}
@@ -54,7 +56,8 @@ class CursorGuardTests(unittest.TestCase):
         """An allowed call needs explicit output, and malformed input is refused."""
         call = {"tool_name": "MCP:application_rules", "tool_input": {"topic": "workflow"}}
         self.assertEqual(self.run_hook(json.dumps({**call, "mcp_server_name": "project-0-agent-applydesk"})), "allow")
-        self.assertEqual(self.run_hook(json.dumps(call)), "deny")
+        self.assertEqual(self.run_hook(json.dumps(call)), "allow")
+        self.assertEqual(self.run_hook(json.dumps({"tool_name": "MCP:browser_tabs", "tool_input": {"action": "list"}})), "deny")
         typed = {"target": {**CHROME, "pid": os.getpid()}, "text": "private-value"}
         self.assertEqual(self.run_hook(json.dumps({"tool_name": "MCP:computer_type", "tool_input": typed,
                                                    "mcp_server_name": "Computer Use"})), "deny")
@@ -67,6 +70,22 @@ class CursorGuardTests(unittest.TestCase):
         self.check("begin_job", {"run_id": "r"}, "project-3-agent-applydesk", allowed=True)
         for server in ("cursor-ide-browser", "cursor-app-control", "my-applydesk", "applydesk-helper", "", None):
             self.check("browser_snapshot", {}, server)
+        for server in ("cursor-ide-browser", "my-applydesk", "applydesk-helper", ""):
+            self.check("begin_job", {"run_id": "r"}, server)
+            self.check("computer_screenshot", {"target": CHROME}, server)
+
+    def test_a_call_without_its_server_is_judged_by_the_exact_tool(self):
+        """Cursor 3.37's background service names no server. ApplyDesk's own tools and the visible Chrome actions still work."""
+        self.assertEqual(self.script.APPLYDESK_TOOLS, set(AGENT_DEFINITIONS))
+        for name in self.script.APPLYDESK_TOOLS:
+            self.check(name, {}, None, allowed=True)
+        for server in (None, "cursor-computer-use"):
+            self.check("computer_click", POINT, server, allowed=True)
+            self.check("computer_click", {**POINT, "target": {**CHROME, "pid": 7}}, server)
+            self.check("computer_type", {"target": CHROME, "text": "/etc/hosts"}, server)
+            self.check("computer_app_state", {"target": CHROME}, server)
+        for name in ("browser_tabs", "browser_cdp", "move_agent_to_root", "mcp_auth", "Begin_job", "begin_job ", "xbegin_job", ""):
+            self.check(name, {}, None)
 
     def test_visible_actions_on_chrome_are_allowed(self):
         """The calls listed in AGENTS.md work, with input as an object or as JSON text."""

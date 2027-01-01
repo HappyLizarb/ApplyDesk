@@ -16,7 +16,12 @@ staged = runpy.run_path(str(Path(__file__).resolve().parents[2] / "staged_upload
 
 # Cursor prefixes a project server with the project's position and folder.
 APPLYDESK = re.compile(r"(?:project-\d+-agent-)?applydesk")
-COMPUTER = "Computer Use"
+APPLYDESK_TOOLS = set("""
+    application_rules begin_job disciplinary_answer employer_account end_application_run read_document read_job read_profile
+    recent_mail record_account_outcome record_facts record_job_outcome record_submission refresh_job reserve_submission
+    save_job start_application_run workspace_overview write_cover_letter writing_style
+""".split())
+COMPUTER = ("Computer Use", "cursor-computer-use")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 POINT = {"target", "x", "y", "coordinate_token"}
 # Each permitted tool with the only inputs it may carry. Element and snapshot IDs come from the accessibility tree.
@@ -80,13 +85,14 @@ def computer_action(name, data):
 
 
 def allowed(event):
-    """Check one MCP call by its server. An unknown or missing server is refused."""
-    server = event.get("mcp_server_name") or ""
-    if APPLYDESK.fullmatch(server):
+    """Check one MCP call by its server and tool. Some Cursor versions leave the server out, so the tool's exact name decides."""
+    server = event.get("mcp_server_name")
+    name = event["tool_name"].removeprefix("MCP:")
+    if name in APPLYDESK_TOOLS if server is None else APPLYDESK.fullmatch(server):
         return True
     data = event["tool_input"]
     data = json.loads(data) if isinstance(data, str) else data
-    return server == COMPUTER and computer_action(event["tool_name"].removeprefix("MCP:"), data)
+    return server in (None, *COMPUTER) and computer_action(name, data)
 
 
 if __name__ == "__main__":
