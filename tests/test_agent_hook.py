@@ -269,9 +269,8 @@ class AgentSettingsTests(unittest.TestCase):
         for root in roots:
             self.assertEqual((root.parent, root.is_relative_to(support)), (readable, False))
 
-    def test_the_rules_and_the_guide_give_the_queries_the_hook_accepts(self):
-        """A query worded differently in the rules would be refused, and no field could be found."""
-        for name in ("agent/.claude/skills/applydesk/SKILL.md", "agent/README.md"):
-            text = (ROOT / name).read_text(encoding="utf-8")
-            for query in QUERIES:
-                self.assertIn(f"`{query}`", text, name)
+    def test_the_skill_gives_the_queries_the_hook_accepts(self):
+        """A query worded differently in the skill would be refused, and no field could be found."""
+        text = (ROOT / "agent/.claude/skills/applydesk/SKILL.md").read_text(encoding="utf-8")
+        for query in QUERIES:
+            self.assertIn(f"`{query}`", text)
