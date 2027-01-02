@@ -6,8 +6,9 @@ import runpy
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Load the shared uploader by absolute path even under Python isolated mode.
-staged = runpy.run_path(str(Path(__file__).resolve().parents[1] / "staged_upload.py"))["staged"]
+# Load the shared checks by absolute path even under Python isolated mode.
+shared = runpy.run_path(str(Path(__file__).resolve().parents[1] / "staged_upload.py"))
+staged, local_path, internal_address = shared["staged"], shared["local_path"], shared["internal_address"]
 JOB = r"j[0-9a-f]{32}"
 TAB = rf"(?:{JOB}|search)"
 SHOT = r"await (\w+)\.getScreenshot\(\)"
@@ -54,10 +55,7 @@ def safe_text(method, value):
     """For both routes, avoid implicit submission and script or browser-internal addresses."""
     if method == "typeText" and any(ord(character) < 32 for character in value):
         return False
-    # Without the spaces, line breaks and control characters that an address may contain or begin with.
-    compact = "".join(character for character in value.lower() if character > " " and not character.isspace())
-    return not compact.startswith(("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "about:",
-                                   "data:", "file:"))
+    return not internal_address(value)
 
 
 def tab_args(method, args):

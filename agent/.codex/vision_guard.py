@@ -17,12 +17,6 @@ KEYS = {"super+l", "super+t", "super+w", "super+a", "super+shift+g", "Return", "
 REFUSAL = "Use the literal Chrome calls in agent/AGENTS.md with fresh screenshots and the current job's staged files."
 
 
-def local_path(value):
-    """Whether the native file picker, or the address bar, would take this text for a file or folder of this Mac."""
-    text = value.strip("".join(map(chr, range(33))))
-    return bool(text.startswith("/") or re.match(r"~([a-z_][^/\s]*)?(/|$)", text, re.IGNORECASE) or ".." in text.split("/"))
-
-
 def visible_action(code):
     """Permit one Chrome binding, a screenshot, or a checked action with a fresh screenshot."""
     code = code.strip().removesuffix(";")
@@ -41,7 +35,7 @@ def visible_action(code):
     if method == "pressKey":
         return value in KEYS
     # The native picker reports no file to check, so a path is checked as it is entered.
-    return policy["safe_text"](method, value) and (not local_path(value) or policy["staged"](value))
+    return policy["safe_text"](method, value) and (not policy["local_path"](value) or policy["staged"](value))
 
 
 def allowed(event):

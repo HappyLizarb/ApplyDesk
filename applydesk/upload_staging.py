@@ -5,6 +5,7 @@ so a stored original is never handed to the agent. When a job begins, ApplyDesk 
 may attach into the job's own folder here and returns those paths; the copies are removed when the job ends.
 """
 
+import contextlib
 import copy
 import hashlib
 import os
@@ -60,10 +61,8 @@ class UploadStaging:
 
     def prune(self):
         """Remove the folder itself once no job has files in it; with any left, it stays."""
-        try:
+        with contextlib.suppress(OSError):
             self.root.rmdir()
-        except OSError:
-            pass
 
     def clear(self):
         """Remove every staged copy; an empty or missing folder is fine."""

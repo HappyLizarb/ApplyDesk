@@ -11,8 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Load the shared uploader by absolute path even under Python isolated mode.
-staged = runpy.run_path(str(Path(__file__).resolve().parents[2] / "staged_upload.py"))["staged"]
+# Load the shared checks by absolute path even under Python isolated mode.
+shared = runpy.run_path(str(Path(__file__).resolve().parents[2] / "staged_upload.py"))
+staged, local_path, internal_address = shared["staged"], shared["local_path"], shared["internal_address"]
 
 # Cursor prefixes a project server with the project's position and folder.
 APPLYDESK = re.compile(r"(?:project-\d+-agent-)?applydesk")
@@ -39,7 +40,6 @@ TOOLS = {
     "computer_key": {"target", "key"},
 }
 KEYS = {"cmd+l", "cmd+t", "cmd+w", "cmd+a", "cmd+shift+g", "return", "escape", "backspace", "delete"}
-SCHEMES = ("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "about:", "data:", "file:")
 REFUSAL = ("Refused by ApplyDesk's guard. Use only ApplyDesk's tools and the Computer Use calls listed under Cursor in "
            "agent/AGENTS.md, on Google Chrome, with the current job's staged files.")
 
@@ -57,11 +57,7 @@ def safe_text(value):
     """Refuse implicit submission, script and browser-internal addresses, and any file that is not staged."""
     if not isinstance(value, str) or any(ord(character) < 32 or character in "\x7f\u0085\u2028\u2029" for character in value):
         return False
-    if "".join(value.lower().split()).startswith(SCHEMES):
-        return False
-    text = value.strip()
-    is_path = text.startswith("/") or re.match(r"~([a-z_][^/\s]*)?(/|$)", text, re.IGNORECASE) or ".." in text.split("/")
-    return not is_path or staged(value)
+    return not internal_address(value) and (not local_path(value) or staged(value))
 
 
 def computer_action(name, data):

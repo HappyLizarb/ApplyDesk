@@ -156,7 +156,7 @@ class Mailbox:
                 with suppress(OSError, RuntimeError):  # A token that is about to be withdrawn takes no other's place.
                     self.w.secrets.set(SECRET, earlier) if earlier else self.w.secrets.delete(SECRET)
         # Nothing here can use what Google just granted, so Google is asked to withdraw it.
-        threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
+        self._revoke(token)
         return NOT_SAVED
 
     def disconnect(self, data):
@@ -170,15 +170,16 @@ class Mailbox:
             token = self.w.secrets.get(SECRET) if signed_in else None
             self.w.secrets.delete(SECRET)
         if token:
-            threading.Thread(target=self._revoke, args=(token,), daemon=True).start()
+            self._revoke(token)
         return {"connected": False}
 
     def _revoke(self, token):
-        """Best effort: the token is already forgotten here, and the user can also remove ApplyDesk in their Google account."""
-        try:
-            self.http(google_login.REVOCATION, form={"token": token})
-        except Exception:
-            pass
+        """Ask in the background, as a best effort: the token is already forgotten here, and the user can also remove ApplyDesk
+        in their Google account."""
+        def ask():
+            with suppress(Exception):
+                self.http(google_login.REVOCATION, form={"token": token})
+        threading.Thread(target=ask, daemon=True).start()
 
     def recent_mail(self, since):
         """The mail that arrived since then, at most ten minutes back, newest first, as the agent reads it.

@@ -1,5 +1,6 @@
 """Manage simultaneous drafts and their outcomes, with at most one pending Submit click per run."""
 
+from contextlib import suppress
 from pathlib import Path
 
 from .agent_contract import string
@@ -99,10 +100,8 @@ class HubJobs:
     def _discard_earlier_resume(self, earlier, current):
         """A resume the user replaced was kept while this job named it; once the job names another, the older file can go."""
         if earlier and earlier != current:
-            try:
+            with suppress(OSError, RuntimeError, ValueError):  # The job has begun; a file left behind now is only kept longer.
                 DocumentDeletion(self.w).discard_replaced(earlier)
-            except (OSError, RuntimeError, ValueError):
-                pass  # The job has begun; a file that could not be removed now is only kept longer.
 
     def outcome(self, session_id, data):
         """Close the job without a submission: it needs the user's input, was filled, or was skipped and leaves the tracker."""

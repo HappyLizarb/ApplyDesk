@@ -90,6 +90,9 @@ class DocumentDeletion:
 class DeletionRecoveryError(RuntimeError):
     """Keep references detached when a staged operation requires startup recovery."""
 
+    def __init__(self):
+        super().__init__("File removal was interrupted. Restart ApplyDesk to recover it.")
+
 
 def _cleanup(directory):
     """Report incomplete physical cleanup without undoing a committed library deletion."""
@@ -106,7 +109,7 @@ def _committed(service, identity):
     try:
         records = json.loads(service.manifest_path.read_text())
     except (OSError, ValueError) as error:
-        raise DeletionRecoveryError("File removal was interrupted. Restart ApplyDesk to recover it.") from error
+        raise DeletionRecoveryError from error
     service.manifest = records
     return identity not in records
 
@@ -127,7 +130,7 @@ def remove_unused(service, identity):
                 if staged.exists():
                     staged.rename(directory)
             except OSError as error:
-                raise DeletionRecoveryError("File removal was interrupted. Restart ApplyDesk to recover it.") from error
+                raise DeletionRecoveryError from error
             raise
     return _cleanup(staged)
 

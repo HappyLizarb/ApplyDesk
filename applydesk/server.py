@@ -21,6 +21,17 @@ MAX_BODY = 29 * 1024 * 1024
 AGENT_PREFIX, AGENT_MAX_BODY = "/api/agent/", 1024 * 1024  # The MCP helper's tool calls.
 OUTDATED_SIGN_IN = "This sign-in is no longer valid. Close this window and click Connect in ApplyDesk again."
 
+# These prevent cross-origin reads, framing, caching and script injection.
+HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; "
+                                "object-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"),
+}
+
 
 class AppServer(ThreadingHTTPServer):
     """One ephemeral port and session token per local app launch."""
@@ -47,17 +58,9 @@ class Handler(BaseHTTPRequestHandler):
         """URLs, document text, and user input do not belong in console logs."""
 
     def _reply(self, status, mime, body=b"", extra=None):
-        """Send one answer; its headers prevent cross-origin reads, framing, caching, and script injection."""
+        """Send one answer with the protective headers."""
         self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; object-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
-        for key, value in (extra or {}).items():
+        for key, value in {"Content-Type": mime, "Content-Length": str(len(body)), **HEADERS, **(extra or {})}.items():
             self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
@@ -92,9 +95,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         """All document previews and state requests share the same local session gate; only Google's answer to a sign-in passes without it."""
         parsed = urlparse(self.path)
-        if parsed.path == "/start":
-            if self._may_start(parse_qs(parsed.query)):
-                return self._reply(303, "text/plain", extra={"Location": "/", "Set-Cookie": f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
+        if parsed.path == "/start" and self._may_start(parse_qs(parsed.query)):
+            cookie = f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
+            return self._reply(303, "text/plain", extra={"Location": "/", "Set-Cookie": cookie})
         # Google's redirect arrives without the cookie, so the single-use state of the sign-in under way stands in for it.
         if parsed.path == "/oauth/google/callback" and self._local():
             result = self.server.workspace.mailbox.google_finish(parse_qs(parsed.query))

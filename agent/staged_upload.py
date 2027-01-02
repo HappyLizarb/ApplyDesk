@@ -1,15 +1,30 @@
-"""Shared check for a single file staged by ApplyDesk for an active application."""
+"""Checks the agent guards share: what typed text stands for, and whether ApplyDesk staged a file for an active application."""
 
 import contextlib
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 
 DEFAULT_DATA_DIR = Path.home() / "Library/Application Support/ApplyDesk"
 # Claude's upload call omits a job ID. An explicit missing or empty Codex ID must still fail.
 _ANY_JOB = object()
+INTERNAL_SCHEMES = ("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "about:", "data:", "file:")
+
+
+def internal_address(value):
+    """Whether the address bar would run this text as a script or open a browser-internal or local page."""
+    # Without the spaces, line breaks and control characters that an address may contain or begin with.
+    compact = "".join(character for character in value.lower() if character > " " and not character.isspace())
+    return compact.startswith(INTERNAL_SCHEMES)
+
+
+def local_path(value):
+    """Whether the native file picker, or the address bar, would take this text for a file or folder of this Mac."""
+    text = value.strip("".join(map(chr, range(33)))).strip()
+    return bool(text.startswith("/") or re.match(r"~([a-z_][^/\s]*)?(/|$)", text, re.IGNORECASE) or ".." in text.split("/"))
 
 
 def _listed_hash(path, job_id):

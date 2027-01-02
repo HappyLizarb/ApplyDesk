@@ -168,10 +168,9 @@ def _pay_blocks(text):
     """Explicit headings split compact descriptions even when paragraphs have no blank lines."""
     lines = []
     for line in [*text.split("\n"), ""]:  # A blank line also ends the last paragraph.
-        if not line.strip() or _heading(line):
-            if lines:
-                yield "\n".join(lines).strip()
-                lines = []
+        if lines and (not line.strip() or _heading(line)):
+            yield "\n".join(lines).strip()
+            lines = []
         if line.strip():
             lines.append(line)
 
