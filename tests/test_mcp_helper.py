@@ -3,13 +3,10 @@
 import json
 import subprocess
 import sys
-from pathlib import Path
 from unittest.mock import patch
 
-from mcp.client.stdio import StdioServerParameters
-
 from agent_server_helpers import AgentServerFixture, run_client
-from applydesk.mcp_helper import AppConnection, INSTRUCTIONS, ToolFailure, build_server
+from applydesk.mcp_helper import AppConnection, INSTRUCTIONS, ToolFailure, _text_result, build_server
 from applydesk.tool_catalog import AGENT_DEFINITIONS, READ_ONLY_TOOLS
 
 
@@ -39,10 +36,22 @@ class McpHelperTests(AgentServerFixture):
         self.assertIn("full path", result.stderr)
 
     def test_forwards_calls_under_one_helper_session(self):
-        result = self.run_client(build_server(self.connection), lambda client: client.call_tool("workspace_overview", {}))
+        with patch.object(self.workspace.agent, "call", wraps=self.workspace.agent.call) as call:
+            result = self.run_client(build_server(self.connection), lambda client: client.call_tool("workspace_overview", {}))
+        call.assert_called_once_with(self.connection.session_id, "workspace_overview", {})
         self.assertFalse(result.is_error)
         self.assertEqual(set(json.loads(result.content[0].text)), {"jobs", "documents", "application_runs", "open_run"})
-        self.assertEqual(self.workspace.agent.session_id, self.connection.session_id)
+
+    def test_long_replies_break_into_lines_without_changing_their_content(self):
+        """Cursor saves a long reply to a file that it can page only by line; each saved job stays on a line of its own."""
+        jobs = [{"id": f"{number:032x}", "company": "Exämple", "title": "Engineer", "status": "new"} for number in range(2000)]
+        reply = {"open_run": None, "jobs": jobs, "documents": []}
+        text = _text_result(reply).content[0].text
+        self.assertEqual(json.loads(text), reply)
+        self.assertLess(max(map(len, text.splitlines())), 501)
+        self.assertEqual(sum('"company": "Exämple"' in line for line in text.splitlines()), len(jobs))
+        for short in ({"topic": "workflow"}, [], "plain text"):
+            self.assertEqual(len(_text_result(short).content[0].text.splitlines()), 1)
 
     def test_app_refusals_and_unknown_tools_become_tool_errors(self):
         agreement = {"facts": [{"text": "Yes", "kind": "application_agreement", "basis": "Guess"}], "retract_ids": []}
@@ -81,15 +90,3 @@ class McpHelperTests(AgentServerFixture):
                 patch("applydesk.app_launch.START_WAIT", 0), self.assertRaisesRegex(ToolFailure, "could not be started"):
             AppConnection(self.root / "closed").call("workspace_overview", {})
         launch.assert_called_once()
-
-    def test_stdio_process_serves_tools_with_a_clean_protocol_stream(self):
-        """Run the checkout's module directly with the same import settings as the source launcher."""
-        args = ["-E", "-s", "-B", "-m", "applydesk.mcp_helper", "--data-dir", str(self.root)]
-        params = StdioServerParameters(command=sys.executable, args=args, cwd=Path(__file__).resolve().parents[1])
-
-        async def steps(client):
-            """Check both protocol discovery and a forwarded tool call."""
-            return len((await client.list_tools()).tools), await client.call_tool("workspace_overview", {})
-        count, result = self.run_client(params, steps)
-        self.assertEqual(count, len(AGENT_DEFINITIONS))
-        self.assertFalse(result.is_error)

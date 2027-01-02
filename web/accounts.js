@@ -1,4 +1,4 @@
-import {state,h,icon,api,refresh,busy,toast,modal} from './ui.js';
+import {state,h,icon,api,refresh,busy,toast,modal,showDialogError} from './ui.js';
 
 let shownRows='';
 
@@ -41,7 +41,7 @@ async function fillPassword(input,id) {
   try {
     const password=await readPassword(id);
     if(!input.value)input.value=password;
-  } catch(error) {toast(error.message,true);}
+  } catch(error) {showDialogError(input,error.message);}
 }
 
 // A blank password keeps the saved one; the sign-in site stays fixed so a password cannot move to another site.

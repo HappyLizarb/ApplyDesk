@@ -32,15 +32,15 @@ ApplyDesk also spaces applications out, so employers and their systems are not f
    review the draft again and reserve only when the updated form is ready.
 2. Click the form's final submit control once. Never click it again for this listing.
 3. Take a screenshot and wait for the page to finish sending or loading. Keep the reservation
-   while verifying. Follow `forms` for emailed codes (`sign_in_code`), email confirmation
-   buttons and magic sign-ins (`open_sign_in_link`). Leave any link that submits, signs or
+   while verifying. Follow "Email verification" in `forms` for an emailed code, confirmation
+   button or magic sign-in link (`recent_mail`). Leave any link that submits, signs or
    grants consent to the user. For a CAPTCHA, keep the tab open, ask the user to complete it and
    wait for their reply (topic `workflow`). Take a fresh screenshot of the result. Never
    click Submit again or record `needs_input` while reserved. Call `record_submission` once
    with the outcome that matches the screen.
    - `submitted` only for an explicit employer confirmation that this application was received.
      Quote the new visible confirmation text exactly. A saved draft, uploaded resume, account
-     verification or an `opened` result cannot establish receipt.
+     verification, an email or an opened email link cannot establish receipt.
    - `not_sent` only when the same form visibly refused to send, with a new required-field or
      validation error. Quote that error. The slot comes back: fix the field, then reserve again,
      or record `needs_input`.

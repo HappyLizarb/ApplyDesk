@@ -20,6 +20,11 @@ def _logged(job, message, at=None):
     return (job.get("history", []) + [{"at": at or now(), "message": message}])[-100:]
 
 
+def filled_form(job):
+    """A form the agent filled that still waits for the user; one the user marked Submitted has been sent as it was."""
+    return job["status"] == "manual_review" and not job.get("removed_at") and job.get("manual_status") != "submitted"
+
+
 class Store:
     """Persist profile, settings, and job records without an ORM."""
 
@@ -60,8 +65,7 @@ class Store:
     def delete(self, kind, record_id):
         """Remove one identified record without discarding unrelated cached results."""
         with self.lock, self.db:
-            cursor = self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, record_id))
-            return cursor.rowcount
+            self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, record_id))
 
     def job(self, record_id, *, event=None, **changes):
         """Save a job change and its optional progress message in the same write."""

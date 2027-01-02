@@ -1,10 +1,9 @@
 import {state,h,icon,asset,api,refresh,busy,toast,modal,upload} from './ui.js';
 import {levelPicker,updateLevelTags} from './profile-controls.js';
 
-// Index each stored file once. Uploaded filenames take precedence over resume and generated document metadata.
+// Every stored file: resumes, transcripts and the letters that the agent wrote.
 export function availableDocuments() {
-  const {documents=[],resumes=[],uploads=[]}=state.data;
-  return new Map([...documents,...resumes,...uploads].map(record=>[record.id,record]));
+  return new Map((state.data.uploads||[]).map(record=>[record.id,record]));
 }
 
 // File controls redraw without replacing unsaved profile fields.
@@ -149,7 +148,7 @@ export async function openEditor(id,afterDelete=()=>window.dispatchEvent(new Has
   const pending=modal('Document preview','<p class="modal-body" role="status">Loading pages…</p>','','editor-dialog');
   const loading=pending.querySelector('[role=status]');
   let document;
-  try {document=await api('document?id='+encodeURIComponent(id)+'&preview=1');}
+  try {document=await api('document?id='+encodeURIComponent(id));}
   catch(error){
     if(pending.open&&loading.isConnected){pending.close();toast(error.message,true);}
     return;
@@ -175,10 +174,9 @@ export async function openEditor(id,afterDelete=()=>window.dispatchEvent(new Has
 }
 
 // A shared explicit action removes the selected file while preserving application history.
-async function deleteDocument(identity,afterDelete) {
-  let record=availableDocuments().get(identity);
-  try {record??=await api('document?id='+encodeURIComponent(identity));}
-  catch(error){toast(error.message,true);return;}
+function deleteDocument(identity,afterDelete) {
+  const record=availableDocuments().get(identity);
+  if(!record)return toast('Document not found.',true);
   const dialog=modal('Delete file',`<div class="modal-body"><p>Delete <strong>${h(record.filename||record.title)}</strong>?</p><p class="muted small">${record.kind==='resume'?'ApplyDesk will remove the resume from its library and delete its copy and previews.':'The stored file and previews will be removed.'} Application history and saved profile facts will stay; forms already filled with this file will need input.</p></div>`,
     '<button id="delete-document-cancel">Cancel</button><button id="delete-document-confirm" class="danger">Delete</button>');
   dialog.querySelector('#delete-document-cancel').onclick=()=>dialog.close();

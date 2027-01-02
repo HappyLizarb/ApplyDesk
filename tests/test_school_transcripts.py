@@ -11,6 +11,8 @@ from workspace_fixture import WorkspaceFixture
 
 
 class SchoolTranscriptTests(WorkspaceFixture):
+    real_previews = False
+
     def test_upload_replace_delete_and_restart_are_scoped_to_one_entry(self):
         """A real PDF reaches both undergraduate majors and leaves the doctoral transcript alone."""
         profile = self.w.profile()

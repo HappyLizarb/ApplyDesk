@@ -29,9 +29,9 @@ def stage_resume(workspace, run, staging, resume_id):
     """Stage the selected original only if it still matches the resume approved for this run."""
     if resume_id not in run["resume_hashes"]:
         raise ValueError("Choose a resume listed in workspace_overview when the run started.")
-    record, source = workspace.resumes.selected(resume_id, run["resume_hashes"][resume_id], with_bytes=True)
+    record, source = workspace.resumes.selected(resume_id, run["resume_hashes"][resume_id])
     path = staging.stage(resume_id, record["filename"], source)
-    return {"document_id": resume_id, "filename": record["filename"], "category": record["category"],
+    return {"document_id": resume_id, "filename": Path(path).name, "category": record["category"],
             "path": path, "sha256": record["source_sha256"]}
 
 
@@ -61,7 +61,7 @@ def written_letter(workspace, staging, job):
         path = stage_letter(workspace, staging, record)
     except (OSError, KeyError, ValueError):
         return None  # A damaged letter can be rewritten and must not block the job.
-    return {"document_id": record["id"], "filename": record["filename"], "path": path,
+    return {"document_id": record["id"], "filename": Path(path).name, "path": path,
             "sha256": record["sha256"], "text": record["letter_text"]}
 
 

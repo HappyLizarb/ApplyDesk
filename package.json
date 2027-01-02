@@ -5,7 +5,6 @@
   "type": "module",
   "description": "Browser-based interface tests for ApplyDesk",
   "scripts": {
-    "test": "node --experimental-vm-modules --test --test-concurrency=1 tests/*.test.mjs tests/*.test.cjs tests/*.test.js",
-    "test:browser": "node --test --test-concurrency=1 tests/*.test.cjs"
+    "test": "node --experimental-vm-modules --test --test-concurrency=3 tests/*.test.mjs tests/*.test.cjs tests/*.test.js"
   }
 }

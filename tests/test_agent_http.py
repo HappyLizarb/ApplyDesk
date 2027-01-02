@@ -14,13 +14,9 @@ class AgentHttpTests(AgentServerFixture):
         request_headers = {key: value for key, value in {**defaults, **(headers or {})}.items() if key not in omit}
         return self.send("POST", "/api/agent/" + tool, body, request_headers)
 
-    def test_helper_call_returns_the_tool_result(self):
-        status, body = self.post("workspace_overview")
-        self.assertEqual(status, 200)
-        self.assertEqual(set(body["result"]), {"jobs", "documents", "application_runs", "open_run"})
-
     def test_calls_without_helper_credentials_are_refused(self):
         cases = {"no token": ({}, ("Authorization",)), "wrong token": ({"Authorization": "Bearer wrong"}, ()),
+                 "empty token": ({"Authorization": "Bearer "}, ()), "other scheme": ({"Authorization": "Basic " + self.server.token}, ()),
                  "browser origin": ({"Origin": self.server.origin}, ()),
                  "browser cookie": ({"Cookie": "applydesk=" + self.server.token}, ("Authorization",)),
                  "non-ASCII token": ({"Authorization": "Bearer caf\u00e9"}, ()),

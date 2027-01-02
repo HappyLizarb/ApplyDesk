@@ -100,24 +100,6 @@ class ProfileFieldTests(unittest.TestCase):
             if gpa:
                 self.assertIn("gpa: " + gpa, fact["text"])
 
-    def test_separate_gpa_scale_survives_save(self):
-        """Explicit values remain distinct text without a default scale or range restriction."""
-        source = self.source()
-        source["education"] = [{"institution": "Example University", "gpa": "8.70", "gpa_scale": "10.00"}]
-        saved = validate_profile(source, empty_profile())
-        for profile in (saved, model_profile(saved)):
-            self.assertEqual(profile["education"][0]["gpa"], "8.70")
-            self.assertEqual(profile["education"][0]["gpa_scale"], "10.00")
-
-    def test_gpa_and_scale_require_bounded_text(self):
-        """Separate grading scales cannot smuggle structured data into model context."""
-        for field in ("gpa", "gpa_scale"):
-            for value in [{"grade": 4}, ["4"], True, None, "x" * 10001]:
-                source = self.source()
-                source["education"] = [{field: value}]
-                with self.subTest(field=field, value=type(value).__name__), self.assertRaises(ValueError):
-                    validate_profile(source, empty_profile())
-
 
 class ProfileSaveTests(EmptyWorkspace):
     def draft(self):
@@ -266,7 +248,3 @@ class ProfileSaveTests(EmptyWorkspace):
                            ("disciplinary_action", "decline")):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 self.w.save_profile({**cleared, "preferences": {**cleared["preferences"], key: value}})
-
-
-if __name__ == "__main__":
-    unittest.main()

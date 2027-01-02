@@ -28,7 +28,7 @@ launcher. From the repository root, choose one command.
 | [Codex CLI](https://developers.openai.com/codex/mcp/) | `./agent/start.sh codex` | `.codex/config.toml`, `AGENTS.md` |
 | [Claude Code](https://code.claude.com/docs/en/mcp) | `./agent/start.sh claude --chrome` | `.mcp.json`, `.claude/` |
 | Antigravity CLI | `./agent/start.sh agy --settings ./antigravity-settings.json` | `.agents/mcp_config.json`, `antigravity-settings.json` |
-| Cursor | Open the `agent/` folder as the project | `.cursor/mcp.json`, `AGENTS.md` |
+| Cursor | Open the `agent/` folder as the project. Check that `vision_guard.py` is listed under **Customize** → **Hooks** | `.cursor/mcp.json`, `.cursor/hooks.json`, `AGENTS.md` |
 
 The default workspace is `~/Library/Application Support/ApplyDesk`. Quit an older build first
 if it is using that folder. The helper connects to the service already running for the chosen
@@ -72,8 +72,9 @@ and forwards the request over authenticated loopback. If the service is closed, 
 it in the background without a window.
 
 Use [AGENTS.md](AGENTS.md) for clients that need explicit instructions. Disable shell, file editing,
-web fetch and browser tools that expose page structure or logs. Claude Code checks upload paths
-and file contents in its project hook. For other agents, review each upload and start with one fill-only
+web fetch and browser tools that expose page structure or logs. The Codex and Claude Code project
+hooks check extension upload paths and file contents, and the Codex hook also checks a path entered
+in the native file picker. For other agents, review each upload and start with one fill-only
 application. Their browser tool must be able to read `~/Library/Caches/ApplyDesk/uploads`, where
 ApplyDesk lays out the files for the job in progress. Programs running as your Mac user may be able
 to read your saved passwords.
@@ -86,12 +87,28 @@ Open [`/hooks`](https://developers.openai.com/codex/hooks/) and review and trust
 The guard applies only in this project. Registering the ApplyDesk MCP server elsewhere does
 not load it.
 
-Start with a blank tab active in signed-in Chrome. Computer Use can return accessibility text
-when it first connects. Connect there before opening a job, and use screenshots from then on.
-The guard permits ApplyDesk calls, native Chrome actions with a screenshot and client cleanup.
-It blocks other MCP calls, including page inspection and element-based controls. If visual
-control fails, the agent stops. For uploads, it uses the native file picker and the exact
-path ApplyDesk supplied. If the picker isn't visible, attach the file yourself.
+Use the ChatGPT Chrome extension in the Chrome profile you want to apply from. Codex opens
+a separate tab for each job. It checks a screenshot after each action and uses coordinates
+for visible controls. The project guard restricts `cua_repl` to the calls in [AGENTS.md](AGENTS.md).
+It blocks page inspection, selectors and page scripts. For an upload, Codex clicks the visible
+control by position and handles the tab's file chooser. The guard checks the exact path and
+contents against the files ApplyDesk staged for that job.
+
+When the client supports separate tabs and handoff by tab ID, the main agent can have up to
+five sub-agents fill forms for different employers. It starts all jobs in the same ApplyDesk
+session and gives each worker the answers and file paths needed for just that form. The worker
+hands back the same tab for sign-in, verification, questions and final review. The main agent
+checks the returned tab ID and the visible employer, job and applicant before continuing.
+Passwords, codes, verification links and email text stay with the main agent.
+
+If handoff is unavailable, Codex works alone in one extension tab at a time. If the extension
+is unavailable, Codex can choose native Computer Use before starting a job. Only that fallback
+needs a blank tab active in signed-in Chrome before connecting, as the initial connection may
+return accessibility text. It uses one shared screen and the native file picker. There the guard
+refuses to enter the path of any file that ApplyDesk did not stage. It cannot see which file is
+clicked in the picker or named relative to the folder shown, so check the attached file yourself on
+this route. Codex keeps the same route throughout each application. If it cannot attach a file, it
+asks you for help.
 
 ## Claude Code and Chrome
 
@@ -101,10 +118,11 @@ with `/chrome`. For large trackers and documents, set `MAX_MCP_OUTPUT_TOKENS=600
 Claude Code. In `/mcp`, select `claude-in-chrome` and check **View tools** against the restrictions below.
 
 `.claude/settings.json` allows every ApplyDesk tool without a prompt. It blocks Claude Code's
-shell, file-editing and web tools, native computer use, and the Claude in Chrome tools that read
-a page's code or structure. Employers can hide honeypot fields that people never see, so Claude
-works only from what a screenshot shows. The blocked Chrome tool names come from Claude in
-Chrome and may change. Add any new tools that expose page structure to the `deny` list.
+shell, file-editing and web tools, native computer use, the terminal and built-in browser of the
+Claude desktop app, and the Claude in Chrome tools that read a page's code or structure or attach
+a screenshot. Employers can hide honeypot fields that people never see, so Claude works only from
+what a screenshot shows. The blocked tool names come from Claude in Chrome and the desktop app and
+may change. Add any new tools that expose page structure or run commands to the `deny` list.
 
 Attaching a file needs one lookup, because the upload tool only accepts an element reference.
 `find` is therefore allowed, but a hook in `.claude/hooks` permits only the fixed queries
@@ -141,10 +159,10 @@ is refused.
 1. Ask in chat, for example "Apply to 3 hardware jobs in the Bay Area". Say how many
    applications you want and whether your agent should submit or only fill the forms. If you leave
    out the number, it asks. Your request is the approval.
-2. Your agent applies in this conversation, one job at a time. Where its sub-agents can each work
-   in a Chrome tab of their own, as in Claude Code, up to five of them may fill forms at once, each
-   at a different company; your agent then checks every finished form itself and is the only one
-   that submits. It closes each job's tab once the application is submitted or skipped. A job it skips, for example over a requirement you do not
+2. Your agent applies in this conversation. When independent Chrome tabs can be handed back for
+   review, up to five sub-agents may fill forms at once, each at a different company. Otherwise
+   the main agent works one job at a time. Only the main agent checks every finished form and
+   submits. It closes each job's tab once the application is submitted or skipped. A job it skips, for example over a requirement you do not
    meet, is removed from your tracker, and it tells you why. It may ask before acting on a new site.
 3. When your agent needs you (a missing answer, an extra agreement, a CAPTCHA), it asks in chat.
    It uses a matching Chrome session or saved employer login. If you have no account, it prefers a
@@ -162,7 +180,11 @@ While a job is in progress, the ApplyDesk window refuses to delete documents, re
 remove jobs. Quitting ApplyDesk ends the run, and your agent asks you before starting another.
 
 Your agent never writes or sends email. It skips an application that can only be completed by
-sending one.
+sending one. When a job in progress asks for an emailed code or link, the main agent reads the
+emails that arrive while that job is in progress, up to 10 minutes back, through ApplyDesk's
+read-only Gmail connection (`recent_mail`). It picks out the code or link itself, so the text of
+those emails, unrelated ones included, reaches its AI provider. It never opens Gmail or another
+mail site in Chrome. See [Email verification](../README.md#email-verification).
 
 A long application takes many steps. Each one counts toward your agent's usage
 limits, and screenshots use more.

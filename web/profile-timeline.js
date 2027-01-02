@@ -89,7 +89,7 @@ export function educationMarkup(rows) {
     if(!schools.has(id))schools.set(id,[]);
     schools.get(id).push({row,index});
   });
-  return [...schools.values()].map(group=>timelineRow('education',group[0].row,group[0].index,group)).join('');
+  return [...schools.values()].map(group=>schoolMarkup(group[0].row,group[0].index,group)).join('');
 }
 
 // One transcript belongs to the school, even when it has multiple degree entries.
@@ -107,8 +107,7 @@ function schoolMarkup(row,index,group) {
 }
 
 // Employment keeps a single title and a calculated duration for each position; its dates and place share one line.
-export function timelineRow(section,row,index,group=[{row,index}]) {
-  if(section==='education')return schoolMarkup(row,index,group);
+export function timelineRow(section,row,index) {
   const input=key=>entryInput(section,index,key,row[key]||'');
   const duration=experienceDuration(row.start||'',row.end||'');
   const dates=`<div class="entry-line entry-dates">${input('start')}<span aria-hidden="true">–</span>${input('end')}<output class="entry-duration" aria-label="Duration">${duration?'· '+h(duration):''}</output><span aria-hidden="true">·</span>${input('location')}</div>`;

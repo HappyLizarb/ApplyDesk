@@ -5,6 +5,7 @@ so a stored original is never handed to the agent. When a job begins, ApplyDesk 
 may attach into the job's own folder here and returns those paths; the copies are removed when the job ends.
 """
 
+import contextlib
 import copy
 import hashlib
 import os
@@ -60,10 +61,8 @@ class UploadStaging:
 
     def prune(self):
         """Remove the folder itself once no job has files in it; with any left, it stays."""
-        try:
+        with contextlib.suppress(OSError):
             self.root.rmdir()
-        except OSError:
-            pass
 
     def clear(self):
         """Remove every staged copy; an empty or missing folder is fine."""
@@ -84,7 +83,8 @@ class UploadStaging:
         for level in reversed([folder, *folder.parents]):
             if not level.is_dir():
                 level.mkdir(mode=0o700)
-        path = folder / upload_name(filename)
+        # Finder treats colons as separators, and some employers reject them in upload names.
+        path = folder / upload_name(filename).replace(":", "-")
         # Always a new file with its own bytes: Chrome refuses to upload a file that has several hard links.
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400), "wb") as copy:
             copy.write(data)

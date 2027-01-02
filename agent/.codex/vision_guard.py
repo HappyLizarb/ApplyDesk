@@ -2,20 +2,25 @@
 
 import json
 import re
+import runpy
 import sys
+from pathlib import Path
+
+# Load only the installed sibling policy, even under python -I.
+policy = runpy.run_path(str(Path(__file__).with_name("tab_guard.py")))
 
 # A single native action followed by its screenshot, using only literal JSON arguments.
 BIND = 'const chrome = await cua.getApp("com.google.Chrome")'
 SCREEN = "await chrome.getScreenshot()"
 ACTION = re.compile(r"await chrome\.(click|scroll|typeText|paste|pressKey)\((.*)\);\s*await chrome\.getScreenshot\(\)")
 KEYS = {"super+l", "super+t", "super+w", "super+a", "super+shift+g", "Return", "Escape", "BackSpace", "Delete"}
-REFUSAL = "Use native Chrome screenshots and visible coordinates only. Follow agent/AGENTS.md or stop if unavailable."
+REFUSAL = "Use the literal Chrome calls in agent/AGENTS.md with fresh screenshots and the current job's staged files."
 
 
 def visible_action(code):
     """Permit one Chrome binding, a screenshot, or a checked action with a fresh screenshot."""
     code = code.strip().removesuffix(";")
-    if code in (BIND, SCREEN):
+    if code in (BIND, SCREEN, "await cua.rewriteDocumentation()") or policy["extension_action"](code):
         return True
     match = ACTION.fullmatch(code)
     if not match:
@@ -23,24 +28,14 @@ def visible_action(code):
     method, arguments = match.groups()
     args = json.loads("[" + arguments + "]")
     if method in ("click", "scroll"):
-        if not args or not isinstance(args[0], list) or len(args[0]) != 2:
-            return False
-        if not all(type(n) is int and n >= 0 for n in args[0]):
-            return False
-        if method == "click":
-            return len(args) == 1
-        return (len(args) == 3 and args[1] in ("up", "down", "left", "right")
-                and type(args[2]) is int and 1 <= args[2] <= 5)
+        return policy["position_args"](method, args)
     if len(args) != 1 or not isinstance(args[0], str):
         return False
     value = args[0]
     if method == "pressKey":
         return value in KEYS
-    if method == "typeText" and any(ord(character) < 32 for character in value):
-        return False  # Use paste for multiline prose. Typing a newline can send the form.
-    # Reject script and browser-internal addresses in text and paste calls.
-    compact = "".join(value.lower().split())
-    return not compact.startswith(("javascript:", "view-source:", "devtools:", "chrome:", "chrome-extension:", "data:", "file:"))
+    # The native picker reports no file to check, so a path is checked as it is entered.
+    return policy["safe_text"](method, value) and (not policy["local_path"](value) or policy["staged"](value))
 
 
 def allowed(event):

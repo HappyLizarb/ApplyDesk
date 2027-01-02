@@ -31,7 +31,8 @@ ROW_FIELDS = {
 
 def empty_profile():
     """Default sensitive answers to unknown rather than an assumed no."""
-    return {"identity": {key: "" for key in ["legal_name", "given_name", "family_name", "preferred_name", "email", "phone_country_code", "phone", "phone_type", "street_address", "city", "region", "postal_code", "country"]},
+    return {"identity": dict.fromkeys(["legal_name", "given_name", "family_name", "preferred_name", "email", "phone_country_code", "phone",
+                                       "phone_type", "street_address", "city", "region", "postal_code", "country"], ""),
             **{key: [] for key in ROW_FIELDS}, "test_scores": dict.fromkeys(TEST_SCORES, ""), "skills": [], "facts": [], "chat_evidence": [],
             "preferences": {"levels": [], "disability": "unknown", "veteran": "unknown", "veteran_service": "unknown",
                             "race": "", "ethnicity": "", "hispanic": "unknown", "gender": "", "pronouns": "",

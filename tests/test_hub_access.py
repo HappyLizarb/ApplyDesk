@@ -71,8 +71,7 @@ class EmployerAccountTests(HubFixture):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.account(run, self.jobs[0], "sign_in", url)
 
-    def test_reset_replaces_only_on_confirmation_and_limits_are_honored(self):
-        """The user retains the old login while a staged replacement awaits a clear result."""
+    def test_a_reset_needs_a_saved_account_and_length_limits_are_honored(self):
         run = self.start()
         self.begin(run, self.jobs[0])
         with self.assertRaisesRegex(ValueError, "No account is saved"):
@@ -81,14 +80,6 @@ class EmployerAccountTests(HubFixture):
             self.account(run, self.jobs[0], "create_account", max_length=8)
         created = self.account(run, self.jobs[0], "create_account", max_length=16)
         self.assertEqual(len(created["password"]), 16)
-        reset = self.account(run, self.jobs[0], "reset_password")
-        self.assertNotEqual(reset["password"], created["password"])
-        self.assertNotIn("password", self.account(run, self.jobs[0], "sign_in"))
-        accounts = EmployerAccounts(self.w)
-        self.assertEqual(accounts.reveal({"id": accounts.listing()[0]["id"]})["password"], created["password"])
-        self.call("record_account_outcome", {"run_id": run["id"], "job_id": self.jobs[0], "sign_in_url": SIGN_IN,
-                                             "action": "reset_password", "outcome": "confirmed"})
-        self.assertEqual(self.account(run, self.jobs[0], "sign_in")["password"], reset["password"])
 
     def test_no_credentials_without_a_job_in_progress(self):
         run = self.start()

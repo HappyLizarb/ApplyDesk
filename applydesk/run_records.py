@@ -21,8 +21,6 @@ def save_run(workspace, run, interrupted_job_ids=()):
             {"job_id": job_id, "submission_status": by_job.get(job_id, {}).get("status", "not_attempted"),
              "receipt_confirmed": (by_job.get(job_id, {}).get("receipt") or {}).get("confirmed") is True}
             for job_id in interrupted_job_ids]
-    else:
-        run.pop("interrupted_jobs", None)
     run.update(attempted_count=len(attempts), submitted_count=sum(item["status"] == "submitted" for item in attempts),
                uncertain_count=sum(item["status"] in {"submitting", "submission_unknown"} for item in attempts))
     # A fill-only run spends its count on filled forms, since it never submits.

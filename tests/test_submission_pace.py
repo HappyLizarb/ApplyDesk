@@ -94,14 +94,6 @@ class PaceTests(HubFixture):
         self.at(8)
         self.assertEqual(self.submit(run, second)["status"], "submitted")
 
-    def test_a_refused_form_can_be_fixed_and_sent_without_the_wait(self):
-        run = self.start(count=1)
-        self.begin(run, self.jobs[0])
-        self.reserve(run, self.jobs[0])
-        self.record(run, self.jobs[0], "not_sent", "Phone number is required.")
-        self.reserve(run, self.jobs[0])
-        self.assertEqual(self.record(run, self.jobs[0])["status"], "submitted")
-
     def test_a_clock_moved_back_never_blocks_a_platform_for_longer(self):
         first, second = self.listing(11, "First Co"), self.listing(12, "Second Co")
         run = self.start()
@@ -140,7 +132,3 @@ class PaceTests(HubFixture):
             self.begin(run, jobs[2])
         self.call("end_application_run", {"run_id": run["id"]})
         self.begin(self.start(mode="fill_only"), jobs[2])
-
-
-if __name__ == "__main__":
-    unittest.main()

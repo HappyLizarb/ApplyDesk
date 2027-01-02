@@ -4,13 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from agent.staged_upload import staged as staged_upload
 from applydesk.upload_staging import staging_root
+from guard_call import run_guard
 from hub_fixture import HubFixture
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,20 +20,25 @@ QUERIES = ("resume file upload input", "transcript file upload input", "cover le
 STAGING_RULE = "Read(~/Library/Caches/ApplyDesk/uploads/**)"
 
 
-def run_hook(data_dir, raw, cwd=None):
-    """Run the hook as Claude Code does, always against a synthetic data folder."""
-    return subprocess.run([sys.executable, "-I", str(AGENT / "hooks/browser_guard.py")], input=raw, capture_output=True, text=True,
-                          timeout=10, cwd=cwd, env={**os.environ, "APPLYDESK_DATA_DIR": str(data_dir)})
+def run_hook(data_dir, raw, **more):
+    """One call of the hook, always against a synthetic data folder."""
+    return run_guard(AGENT / "hooks/browser_guard.py", raw, data_dir, **more)
 
 
 class BrowserGuardTests(HubFixture):
     def check(self, name, data, cwd=None):
         """The hook's exit code for one browser call: 0 lets it through, 2 blocks it."""
-        return run_hook(self.w.root, json.dumps({"tool_name": CHROME + name, "tool_input": data}), cwd).returncode
+        return run_hook(self.w.root, json.dumps({"tool_name": CHROME + name, "tool_input": data}), cwd=cwd).returncode
 
     def upload(self, *paths, cwd=None, **more):
         """The exit code for an upload of these paths to one file field."""
         return self.check("file_upload", {"paths": list(paths), "ref": "ref_1", "tabId": 1, **more}, cwd)
+
+    def codex_upload(self, job, paths, screenshot_job):
+        """Exercise the installed-style hook with a chooser and the tab checked after attaching."""
+        code = f"await pick_j{job}.setFiles({json.dumps(paths)}); await j{screenshot_job}.getScreenshot()"
+        event = {"tool_name": "mcp__cua_repl__js", "tool_input": {"code": code}}
+        return run_guard(AGENT.parent / ".codex/vision_guard.py", json.dumps(event), self.w.root).returncode
 
     def link_transcript(self):
         """Two schools share a name; only the first has a transcript."""
@@ -50,6 +55,53 @@ class BrowserGuardTests(HubFixture):
                       QUERIES[0] + " ", QUERIES[0] + " and all other fields", "cover letter", "", None, [QUERIES[0]]):
             self.assertEqual(self.check("find", {"query": query, "tabId": 1}), 2, query)
         self.assertEqual(self.check("find", {"tabId": 1}), 2)
+
+    def test_job_scoped_uploads_cannot_use_another_active_jobs_identical_resume(self):
+        """Codex must supply the job that owns this copy even when both applications use the same resume."""
+        first = self.jobs[0]
+        second = self.save(2, company="Another Co", url="https://other.example.test/jobs/2")["job_id"]
+        run = self.start()
+        left, right = (self.begin(run, job)["resume"]["path"] for job in (first, second))
+        self.assertNotEqual(left, right)
+        self.assertEqual(Path(left).read_bytes(), Path(right).read_bytes())
+        self.assertEqual(self.codex_upload(first, [left], first), 0)
+        self.assertEqual(self.codex_upload(first, [right], first), 2)
+        self.assertEqual(self.codex_upload(first, [left], second), 2)
+        self.assertEqual(self.codex_upload(first, [left, right], first), 2)
+        with patch.dict(os.environ, {"APPLYDESK_DATA_DIR": str(self.w.root)}):
+            self.assertTrue(staged_upload(left, first))
+            self.assertTrue(staged_upload(right, second))
+            self.assertFalse(staged_upload(right, first))
+            for other in (second, None, "", False, [], "unknown"):
+                self.assertFalse(staged_upload(left, other), other)
+            self.finish(run, first, "needs_input", "Which office do you prefer?")
+            self.assertEqual(self.codex_upload(first, [left], first), 2)
+            self.assertFalse(staged_upload(left, first))
+            self.assertTrue(staged_upload(right, second))
+            self.assertEqual(self.codex_upload(second, [right], second), 0)
+            Path(right).chmod(0o600)
+            Path(right).write_bytes(b"altered resume")
+            self.assertFalse(staged_upload(right, second))
+            self.assertEqual(self.codex_upload(second, [right], second), 2)
+
+    def test_the_native_picker_takes_a_staged_path_until_the_job_ends(self):
+        """Go to Folder is the one way to name a file there, so the path is checked as it is entered."""
+        def enter(path):
+            code = f"await chrome.typeText({json.dumps(path)}); await chrome.getScreenshot()"
+            event = {"tool_name": "mcp__cua_repl__js", "tool_input": {"code": code}}
+            return run_guard(AGENT.parent / ".codex/vision_guard.py", json.dumps(event), self.w.root).returncode
+        run = self.start()
+        path = self.begin(run, self.jobs[0])["resume"]["path"]
+        original = str(self.w.docs.asset(self.w.docs.get("resume")["source_path"]))
+        self.assertEqual([enter(text) for text in (path, original, str(Path(path).parent), path + "/..")], [0, 2, 2, 2])
+        Path(path).chmod(0o600)
+        Path(path).write_bytes(b"altered resume")
+        self.assertEqual(enter(path), 2)
+        self.finish(run, self.jobs[0], "needs_input", "Which office do you prefer?")
+        path = self.begin(run, self.jobs[0])["resume"]["path"]
+        self.assertEqual(enter(path), 0)
+        self.call("end_application_run", {"run_id": run["id"]})
+        self.assertEqual(enter(path), 2)
 
     def test_files_staged_for_the_job_in_progress_can_be_uploaded_until_it_ends(self):
         """A shared school name grants nothing: the one transcript is staged for the school it is linked to."""
@@ -152,7 +204,7 @@ class BrowserGuardTests(HubFixture):
         """The settings' deny list names each tool on its own; inside a batch only this hook sees them."""
         deny = json.loads((AGENT / "settings.json").read_text())["permissions"]["deny"]
         page_tools = [name.removeprefix(CHROME) for name in deny if name.startswith(CHROME)]
-        self.assertEqual(len(page_tools), 6)
+        self.assertEqual(len(page_tools), 7)
         click = {"name": "computer", "input": {"action": "screenshot"}}
         for tool in page_tools:
             for name in (tool, CHROME + tool, tool.upper(), f" {tool} "):
@@ -174,8 +226,13 @@ class BrowserGuardTests(HubFixture):
         self.assertEqual(refusal.count("\n"), 1)
         for words in (*QUERIES, "not in a batch", "begin_job", "write_cover_letter", "job in progress", "this folder turns off"):
             self.assertIn(words, refusal)
-        allowed = run_hook(self.w.root, json.dumps({"tool_name": CHROME + "find", "tool_input": {"query": QUERIES[0]}}))
-        self.assertEqual((allowed.returncode, allowed.stdout, allowed.stderr), (0, "", ""))
+        find = json.dumps({"tool_name": CHROME + "find", "tool_input": {"query": QUERIES[0]}})
+        # Started as Claude Code starts it, the script says the same.
+        for allowed in (run_hook(self.w.root, find), run_hook(self.w.root, find, launch=True)):
+            self.assertEqual((allowed.returncode, allowed.stdout, allowed.stderr), (0, "", ""))
+        for raw in calls[:2]:
+            refused = run_hook(self.w.root, raw, launch=True)
+            self.assertEqual((refused.returncode, refused.stdout, refused.stderr), (2, "", refusal))
 
 
 class AgentSettingsTests(unittest.TestCase):
@@ -191,8 +248,11 @@ class AgentSettingsTests(unittest.TestCase):
         # Claude Code blocks a call only on exit code 2, so a hook that cannot even start must end with it too.
         self.assertTrue(command.startswith("python3 -I ") and command.endswith(" || exit 2"), command)
         deny = self.settings["permissions"]["deny"]
-        for tool in ("read_page", "get_page_text", "form_input", "javascript_tool"):
+        for tool in ("read_page", "get_page_text", "form_input", "javascript_tool", "upload_image"):
             self.assertIn(CHROME + tool, deny)
+        # The Claude desktop app offers a terminal and a browser of its own, which Bash and the Chrome names do not cover.
+        for server in ("mcp__terminal", "mcp__Claude_Browser", "mcp__computer-use"):
+            self.assertIn(server, deny)
         for folder in ("~/Library/Application Support/ApplyDesk*/**", "~/Library/Keychains/**", "~/.ssh/**"):
             self.assertIn(f"Read({folder})", deny)
 

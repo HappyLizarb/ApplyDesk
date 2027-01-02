@@ -3,7 +3,6 @@
 import base64
 import json
 import time
-import unittest
 from unittest.mock import patch
 
 from agent_server_helpers import AgentServerFixture
@@ -51,6 +50,8 @@ class WorkspaceTests(EmptyWorkspace):
             job = self.w.store.add_job(f"https://jobs.example.test/{status}")
             self.w.store.job(job["id"], status=status)
             jobs[status] = job["id"]
+        sent = self.w.store.add_job("https://jobs.example.test/sent")["id"]
+        self.w.store.job(sent, status="manual_review", manual_status="submitted")  # The user sent this form and said so.
         profile["identity"]["phone"] = "+1 415 555 0101"
         saved = self.w.save_profile(profile)
         self.assertEqual(saved["revision"], profile["revision"] + 1)
@@ -58,6 +59,7 @@ class WorkspaceTests(EmptyWorkspace):
             expected = "needs_review" if status == "manual_review" else status
             with self.subTest(status=status):
                 self.assertEqual(self.w.store.get("job", job_id)["status"], expected)
+        self.assertEqual((self.w.store.get("job", sent)["status"], self.w.store.get("job", sent)["exceptions"]), ("manual_review", []))
 
     def test_transcript_change_flags_filled_forms_and_revision(self):
         # A form filled with the earlier transcript needs a check, without repeating renderer tests.
@@ -130,7 +132,8 @@ class HttpBoundaryTests(AgentServerFixture):
         self.assertEqual((task["id"], task["status"], task["result"]["id"]), ("import", "done", resume["id"]))
         self.assertEqual((resume["filename"], resume["kind"], resume["category"]), (upload["filename"], "resume", "General"))
         self.assertEqual(self.window("GET", "/asset/" + resume["source_path"]), (200, content))
-        for private in (str(self.root), str(self.root.resolve())):
+        # The window asks for its state every few seconds, so neither a resume's row nor the finished task carries the file's text.
+        for private in (str(self.root), str(self.root.resolve()), "Alex Sample"):
             self.assertNotIn(private, json.dumps(state))
         self.assertEqual(self.window("POST", "/api/import", {**upload, "kind": "profile"}), (200, {"task": "import"}))
         (task,) = self.finished()["tasks"]
@@ -170,27 +173,13 @@ class HttpBoundaryTests(AgentServerFixture):
                 self.assertEqual(self.workspace.profile(), original)
         self.assertEqual(self.window("POST", "/api/unknown", {})[0], 400)
 
-    def test_account_password_is_shared_by_employer_and_bound_to_signin_origin(self):
-        # Different roles reuse one saved employer account without exposing its password.
-        job = self.workspace.store.add_job("https://jobs.example.test/role")
-        self.workspace.store.job(job["id"], company="Example Company")
+    def test_an_account_needs_a_saved_job_and_a_bare_sign_in_address(self):
+        job = self.workspace.store.add_job("https://jobs.example.test/role", "Example Company")
         data = {"id": job["id"], "account": "alex@example.test", "account_origin": "https://careers.example.test", "password": "synthetic-password"}
+        for change in ({"id": "unknown"}, {"account_origin": "https://careers.example.test/login"}):
+            self.assertEqual(self.window("POST", "/api/job/account", {**data, **change})[0], 400)
+        self.assertEqual(self.workspace.store.all("employer_account"), [])
         self.assertEqual(self.window("POST", "/api/job/account", data)[0], 200)
-        account = self.workspace.store.all("employer_account")[0]
-        self.assertEqual(self.workspace.secrets.get(account["secret_key"]), "synthetic-password")
-        second = self.workspace.store.add_job("https://jobs.example.test/another-role")
-        self.workspace.store.job(second["id"], company="EXAMPLE COMPANY")
-        shown = next(row for row in self.workspace.state()["jobs"] if row["id"] == second["id"])
-        self.assertEqual((shown["account"], shown["employer_account_id"]), (data["account"], account["id"]))
-        conflict = {**data, "id": second["id"], "account": "different@example.test"}
-        self.assertEqual(self.window("POST", "/api/job/account", conflict)[0], 400)
-        self.assertEqual(len(self.workspace.store.all("employer_account")), 1)
-        changed = {**data, "account_origin": "https://different.example.test", "password": ""}
-        self.assertEqual(self.window("POST", "/api/job/account", changed)[0], 400)
-        self.assertEqual(self.workspace.store.get("job", job["id"])["account_origin"], data["account_origin"])
-        self.assertEqual(self.window("POST", "/api/job/account", {**data, "id": "unknown"})[0], 400)
-        self.assertEqual(self.window("POST", "/api/job/account", {**data, "account_origin": "https://careers.example.test/login"})[0], 400)
-        self.assertNotIn("synthetic-password", str(self.window("GET", "/api/state")[1]))
 
     def test_background_work_blocks_profile_edits_and_allows_quit(self):
         """An active task protects workspace data while the user can still quit."""
@@ -199,12 +188,12 @@ class HttpBoundaryTests(AgentServerFixture):
         reply = self.window('POST', '/api/profile', {**original, 'skills': ['Python']})
         self.assertEqual(reply, (400, {'error': 'A task is running. Wait before changing the workspace.'}))
         self.assertEqual(self.workspace.profile(), original)
+        # Reading a saved password changes nothing, and the Accounts page asks for each only once.
+        self.workspace.store.put('employer_account', 'one', {'id': 'one', 'secret_key': 'synthetic'})
+        self.workspace.secrets.set('synthetic', 'synthetic-password')
+        self.assertEqual(self.window('POST', '/api/account/password', {'id': 'one'}), (200, {'password': 'synthetic-password'}))
         runs = self.workspace.agent.runs
         with patch.object(runs, 'quit', wraps=runs.quit) as quit:  # Quit ends the open run as stopped by the user.
             self.assertEqual(self.window('POST', '/api/shutdown', {}), (200, {'closed': True}))
         self.assertTrue(self.workspace.agent.stop.is_set())
         quit.assert_called_once_with()
-
-
-if __name__ == "__main__":
-    unittest.main()

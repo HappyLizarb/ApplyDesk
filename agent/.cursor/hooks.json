@@ -3,8 +3,13 @@
   "hooks": {
     "preToolUse": [
       {
-        "matcher": "Shell|Write|Delete",
+        "matcher": "Shell|Write|Delete|WebFetch|WebSearch",
         "command": "exit 2",
+        "failClosed": true
+      },
+      {
+        "matcher": "^MCP:",
+        "command": "python3 -I .cursor/hooks/vision_guard.py",
         "failClosed": true
       }
     ]

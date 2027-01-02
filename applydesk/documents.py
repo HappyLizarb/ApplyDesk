@@ -23,7 +23,7 @@ def is_pdf_upload(record):
 
 class DocumentService:
     def __init__(self, root: Path):
-        # A private directory contains originals, previews, and immutable versions.
+        # A private directory contains originals and previews.
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
@@ -86,11 +86,6 @@ class DocumentService:
             shutil.rmtree(directory, ignore_errors=True)
             raise
 
-    def verify(self, document_id):
-        """Check a library version without handing the caller its private contents."""
-        self.verified_upload(self.get(document_id))
-        return True
-
     def verified_upload(self, record):
         """Verify a saved record and return the exact bytes to stage, without reopening a checked file."""
         if record["kind"] == "resume":
@@ -141,11 +136,6 @@ class DocumentService:
         with self.lock:
             self.get(identity)
             return remove_unused(self, identity)
-
-    def list_documents(self):
-        # All versions are retained so applications can name the exact uploaded file.
-        with self.lock:
-            return deepcopy([record for record in self.manifest.values() if record["kind"] in {"document", "resume"}])
 
     def original_bytes(self, identity):
         """Return a saved file exactly as it was imported; bytes that no longer match are refused, never used."""

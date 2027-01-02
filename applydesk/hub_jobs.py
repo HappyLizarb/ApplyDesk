@@ -1,5 +1,8 @@
 """Manage simultaneous drafts and their outcomes, with at most one pending Submit click per run."""
 
+from contextlib import suppress
+from pathlib import Path
+
 from .agent_contract import string
 from .applicant_answers import job_profile
 from .application_history import filled_jobs, previous_applications
@@ -97,10 +100,8 @@ class HubJobs:
     def _discard_earlier_resume(self, earlier, current):
         """A resume the user replaced was kept while this job named it; once the job names another, the older file can go."""
         if earlier and earlier != current:
-            try:
+            with suppress(OSError, RuntimeError, ValueError):  # The job has begun; a file left behind now is only kept longer.
                 DocumentDeletion(self.w).discard_replaced(earlier)
-            except (OSError, RuntimeError, ValueError):
-                pass  # The job has begun; a file that could not be removed now is only kept longer.
 
     def outcome(self, session_id, data):
         """Close the job without a submission: it needs the user's input, was filled, or was skipped and leaves the tracker."""
@@ -152,16 +153,14 @@ class HubJobs:
             self.runs.save(run)
             if earlier:  # Last, because nothing may still name the letter that this one replaced.
                 DocumentDeletion(self.w).discard_replaced(earlier["id"])
-            return {"document_id": record["id"], "filename": filename, "path": path, "sha256": record["sha256"]}
+            return {"document_id": record["id"], "filename": Path(path).name, "path": path, "sha256": record["sha256"]}
 
     def reserve(self, session_id, data):
         """Reserve this listing's one submission within the run's count, right before clicking Submit."""
         with self.runs.lock:
-            run, job = self.in_progress(session_id, data)
+            run, job = self.in_progress(session_id, data, reserved_error=RESERVED)
             if run["mode"] != "submit":
                 raise ValueError("This is a fill-only run. Leave the form for the user and record outcome filled.")
-            if job["status"] == "submitting":
-                raise ValueError(RESERVED)
             if self._uncounted(run) < len(run["in_progress"]):  # One click at a time: its result is recorded before the next.
                 raise ValueError(RESERVED_ELSEWHERE)
             self._require_current_answers(run, job)

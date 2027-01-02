@@ -158,11 +158,8 @@ def _pay_statement(block, labelled):
         amount = money or PAY_RANGE.search(sentence) or PAY_RATE.search(sentence)
         if BUSINESS_AMOUNT.search(sentence) or (amount and YEAR_RANGE.fullmatch(amount.group())):
             continue
-        if _stated_range(sentence):
-            return True
-        if amount and PAY_WORDS.search(sentence):
-            return True
-        if amount and (labelled or (money and PERIOD.search(sentence))) and not NON_PAY.search(sentence):
+        described = PAY_WORDS.search(sentence) or (labelled or (money and PERIOD.search(sentence))) and not NON_PAY.search(sentence)
+        if _stated_range(sentence) or (amount and described):
             return True
     return labelled and bool(re.search(r"\b(?:competitive|negotiable|commensurate|unpaid)\b", block, re.I))
 
@@ -170,15 +167,12 @@ def _pay_statement(block, labelled):
 def _pay_blocks(text):
     """Explicit headings split compact descriptions even when paragraphs have no blank lines."""
     lines = []
-    for line in text.split("\n"):
-        if not line.strip() or _heading(line):
-            if lines:
-                yield "\n".join(lines).strip()
-                lines = []
+    for line in [*text.split("\n"), ""]:  # A blank line also ends the last paragraph.
+        if lines and (not line.strip() or _heading(line)):
+            yield "\n".join(lines).strip()
+            lines = []
         if line.strip():
             lines.append(line)
-    if lines:
-        yield "\n".join(lines).strip()
 
 
 def _compensation(text):

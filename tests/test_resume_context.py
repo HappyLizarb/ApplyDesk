@@ -4,7 +4,6 @@ import copy
 import uuid
 
 from workspace_fixture import WorkspaceFixture
-from applydesk.document_deletion import DocumentDeletion
 
 
 class ReadDocumentTests(WorkspaceFixture):
@@ -37,16 +36,5 @@ class ReadDocumentTests(WorkspaceFixture):
     def test_read_document_refuses_changed_bytes(self):
         """Changed bytes are a file problem, never content to read as evidence."""
         self.w.docs.asset(self.resume["source_path"]).write_bytes(b"different PDF bytes")
-        with self.assertRaises(ValueError):
-            self.read_document("resume")
-
-    def test_deleted_upload_is_excluded_and_no_longer_downloadable(self):
-        """Deletion cannot offer a historical attachment as a new resume choice."""
-        self.w.store.job(self.job["id"], resume_id="resume")
-        DocumentDeletion(self.w).delete({"document_id": "resume"})
-        self.assertEqual(self.w.resumes.list(), [])
-        self.assertNotIn("resume", [doc["id"] for doc in self.call("workspace_overview", {})["documents"]])
-        self.assertFalse((self.w.docs.root / "resume").exists())
-        self.assertIsNone(self.w.store.get("job", self.job["id"])["resume_id"])
         with self.assertRaises(ValueError):
             self.read_document("resume")

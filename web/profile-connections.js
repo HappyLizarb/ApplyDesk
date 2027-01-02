@@ -4,7 +4,7 @@ import {state,h,api,refresh,busy,toast,modal} from './ui.js';
 export function mailboxButton() {
   const {connected,address,expired}=state.data.mailbox||{};
   const [label,title]=expired?['Reconnect','Your Google sign-in has expired']:
-    connected?['Connected','Connected to '+address]:['Connect','Let your agent read emailed sign-in codes'];
+    connected?['Connected','Connected to '+address]:['Connect','Let your agent read the emails that arrive while it works on a job'];
   return `<button type="button" class="quiet" data-mailbox title="${h(title)}">${label}</button>`;
 }
 
@@ -44,8 +44,6 @@ function draw() {
   form.querySelector('[data-style-status]').textContent=styleStatus();
   bindConnections(form);
 }
-
-const redraw=async()=>{await refresh();draw();};
 
 // A slow request may finish after the user opened another dialog; that one stays open.
 const closeOwn=(dialog,control)=>{if(control.isConnected)dialog.close();};
@@ -108,7 +106,7 @@ function chooseClient(retry=false) {
 // The dialog names the inbox, so the user sees which connection Disconnect ends.
 function showMailbox() {
   const dialog=modal('Email connected',`<div class="modal-body"><p>${h(state.data.mailbox.address)}</p>
-    <p class="muted small">Your agent can get the newest sign-in code for the job it is working on. Disconnecting removes ApplyDesk’s access.</p></div>`,
+    <p class="muted small">While your agent works on a job, it reads the emails that arrive, up to 10 minutes back, to find verification codes and links. Their text reaches its AI provider. Disconnecting removes ApplyDesk’s access.</p></div>`,
     '<button class="danger" data-disconnect>Disconnect</button>');
   const button=dialog.querySelector('[data-disconnect]');
   button.onclick=()=>disconnect(dialog,button);
@@ -116,7 +114,7 @@ function showMailbox() {
 
 // ApplyDesk forgets the mailbox at once; a sign-in window that is still open can no longer connect it.
 const disconnect=(dialog,button)=>busy(button,async()=>{
-  await api('mailbox/disconnect',{});unfinished=false;closeOwn(dialog,button);await redraw();toast('Email disconnected.');
+  await api('mailbox/disconnect',{});unfinished=false;closeOwn(dialog,button);await refresh();toast('Email disconnected.');
 });
 
 // Escape closes the dialog, so unsaved text is kept until it is saved or the page reloads.
@@ -135,7 +133,7 @@ async function editWritingStyle() {
       const sent=field.value;
       await api('writing-style',{text:sent});
       if(unsavedStyle===sent)unsavedStyle=null;
-      closeOwn(dialog,form);await redraw();toast('Writing style saved.');
+      closeOwn(dialog,form);await refresh();toast('Writing style saved.');
     });
   };
 }

@@ -37,6 +37,9 @@ class DocumentDeletionTests(HubFixture):
             job = self.w.store.add_job("https://example.test/" + status)
             self.w.store.job(job["id"], status=status, resume_id="resume")
             jobs[status] = job["id"]
+        sent = self.w.store.add_job("https://example.test/sent")["id"]
+        self.w.store.job(sent, status="manual_review", manual_status="submitted", resume_id="resume")  # The user sent this form.
+        self.w.store.job(jobs["submitted"], cover_id="another-letter", cover_state="used")
         self.w.store.remove_jobs([jobs["skipped"]])  # As the agent's skip leaves it.
         self.deletion.delete({"document_id": "resume"})
         self.assertFalse((self.w.docs.root / "resume").exists())
@@ -46,20 +49,10 @@ class DocumentDeletionTests(HubFixture):
                 row = self.w.store.get("job", identity)
                 self.assertEqual((row["status"], row["resume_id"]), ("needs_review" if status == "manual_review" else status, None))
         self.assertIn("Check the filled form", self.w.store.get("job", jobs["manual_review"])["exceptions"][0])
-
-    def test_deleting_a_cover_letter_resets_its_job_and_flags_a_form_filled_with_it(self):
-        """The row goes back to having no letter, and a form the letter was left on needs a check; other rows keep theirs."""
-        self.document("letter", "document")
-        filled, sent = (self.w.store.add_job("https://example.test/" + name)["id"] for name in ("filled", "sent"))
-        self.w.store.job(filled, status="manual_review", cover_id="letter", cover_state="used")
-        self.w.store.job(sent, status="submitted", cover_id="another-letter", cover_state="used", resume_id="resume")
-        self.deletion.delete({"document_id": "letter"})
-        row = self.w.store.get("job", filled)
-        self.assertEqual((row["cover_id"], row["cover_state"], row["status"]), (None, "not_checked", "needs_review"))
-        self.assertIn("Check the filled form", row["exceptions"][0])
-        self.deletion.delete({"document_id": "resume"})
+        row = self.w.store.get("job", jobs["submitted"])
+        self.assertEqual((row["cover_id"], row["cover_state"]), ("another-letter", "used"))
         row = self.w.store.get("job", sent)
-        self.assertEqual((row["resume_id"], row["cover_id"], row["cover_state"], row["status"]), (None, "another-letter", "used", "submitted"))
+        self.assertEqual((row["status"], row["resume_id"], row["exceptions"]), ("manual_review", None, []))
 
     def test_deletion_removes_bytes_referenced_by_a_receipt(self):
         """A prior receipt cannot suppress the user’s explicit file deletion."""
@@ -97,7 +90,7 @@ class DocumentDeletionTests(HubFixture):
             with self.assertRaises(OSError):
                 self.deletion.delete({"document_id": "resume"})
         self.assertEqual(self.w.state()["resumes"][0]["id"], "resume")
-        self.assertTrue(self.w.docs.verify("resume"))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
         self.assertFalse((self.w.docs.root / ".deleting-resume").exists())
 
     def test_partial_byte_cleanup_stays_pending_without_restoring_deleted_reference(self):
@@ -133,7 +126,7 @@ class DocumentDeletionTests(HubFixture):
         directory = self.w.docs.root / "resume"
         directory.rename(self.w.docs.root / ".deleting-resume")
         recovered = DocumentService(self.w.docs.root)
-        self.assertTrue(recovered.verify("resume"))
+        self.assertTrue(recovered.verified_upload(recovered.get("resume")))
         self.assertEqual(recovered.get("resume")["filename"], self.resume["filename"])
         self.assertFalse((self.w.docs.root / ".deleting-resume").exists())
 
@@ -147,7 +140,7 @@ class DocumentDeletionTests(HubFixture):
         with patch.object(self.w.store, "put", side_effect=fail_registry):
             with self.assertRaisesRegex(OSError, "Database write failed"):
                 self.deletion.delete({"document_id": "resume"})
-        self.assertTrue(self.w.docs.verify("resume"))
+        self.assertTrue(self.w.docs.verified_upload(self.w.docs.get("resume")))
         self.assertIn("resume", json.loads(self.w.docs.manifest_path.read_text()))
         self.assertEqual(self.w.state()["resumes"][0]["id"], "resume")
 

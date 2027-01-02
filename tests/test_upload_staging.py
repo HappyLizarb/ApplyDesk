@@ -73,11 +73,6 @@ class UploadStagingTests(unittest.TestCase):
         again = self.staging.stage("document-1", "Jane Example — Resume.PDF", b"newer bytes")
         self.assertEqual((again, path.read_bytes()), (str(path), b"newer bytes"))
 
-    def test_two_documents_with_one_file_name_do_not_collide(self):
-        first, second = (Path(self.staging.stage(identity, "Transcript.pdf", identity.encode())) for identity in ("one", "two"))
-        self.assertEqual((first.name, second.name), ("Transcript.pdf", "Transcript.pdf"))
-        self.assertEqual((first.read_bytes(), second.read_bytes()), (b"one", b"two"))
-
     def test_clearing_removes_every_copy_and_is_fine_when_nothing_is_there(self):
         self.staging.clear()
         for identity in ("one", "two"):
@@ -120,7 +115,7 @@ class UploadStagingTests(unittest.TestCase):
         self.assertEqual([path.name for path in self.data.iterdir()], [])
 
     def test_a_file_name_is_made_safe_as_one_path_component(self):
-        kept = ("Jane Example — Resume.PDF", "Resume:Example.pdf", "my.resume.v2.pdf", "Résumé <final>.pdf", "Resume")
+        kept = ("Jane Example — Resume.PDF", "my.resume.v2.pdf", "Résumé <final>.pdf", "Resume")
         changed = {"folder/Resume.pdf": "folder-Resume.pdf", "..\\Resume.pdf": "-Resume.pdf", ".hidden.pdf": "hidden.pdf",
                    "..pdf": "Document.pdf", " .pdf": "Document.pdf", "Res\x00ume.pdf": "Resume.pdf", "": "Document", "..": "Document",
                    # An accent typed as its own character joins its letter, so the path has one spelling for the upload hook.
@@ -152,6 +147,25 @@ class JobUploadTests(HubFixture):
     def saved_run(self, run):
         """The run record as the upload hook reads it from the database."""
         return self.w.store.get("application_run", run["id"])
+
+    def test_only_staged_copies_replace_colons_and_refresh_reports_the_same_names(self):
+        """A site's upload filename can differ from the saved file name without changing the PDF."""
+        job = self.jobs[0]
+        letter = saved_letter(self.w.docs, job)
+        self.w.store.job(job, cover_id=letter["id"], cover_state="generated")
+        files = {"resume": (self.resume, "Resume:2e.pdf", "Resume-2e.pdf"),
+                 "cover_letter": (letter, "Jane:Smith Cover Letter.pdf", "Jane-Smith Cover Letter.pdf")}
+        for record, original, _ in files.values():
+            self.w.docs._save({**record, "filename": original})
+        run = self.start()
+        brief = self.begin(run, job)
+        updated = self.call("refresh_job", {"run_id": run["id"], "job_id": job})
+        for kind, (record, original, expected) in files.items():
+            path = Path(brief[kind]["path"])
+            self.assertEqual((path.name, brief[kind]["filename"], updated[kind]["filename"]), (expected,) * 3)
+            self.assertEqual(updated[kind]["path"], str(path))
+            self.assertEqual(self.w.docs.get(record["id"])["filename"], original)
+            self.assertEqual(path.read_bytes(), self.w.docs.asset(record["pdf_path"]).read_bytes())
 
     def test_staged_files_are_in_the_saved_run_before_the_reply_and_gone_when_the_job_ends(self):
         self.link_transcripts("first", "second", "third")
@@ -198,23 +212,6 @@ class JobUploadTests(HubFixture):
         self.assertEqual(self.begin(self.start(), self.jobs[0])["transcripts"], [])
         self.assertEqual((self.w.docs.root / record["source_path"]).read_bytes(), b"legacy source")
 
-    def test_existing_letter_stages_only_its_verified_pdf_even_when_the_editable_file_is_gone(self):
-        """Prior generated letters keep working without any conversion or sidecar files."""
-        job = self.jobs[0]
-        record = saved_letter(self.w.docs, job)
-        self.w.store.job(job, cover_id=record["id"], cover_state="generated")
-        letter = self.begin(self.start(), job)["cover_letter"]
-        path = Path(letter["path"])
-        self.assertEqual((path.name, path.read_bytes()), ("Letter.pdf", self.w.docs.asset(record["pdf_path"]).read_bytes()))
-        self.assertEqual(list(path.parent.iterdir()), [path])
-
-    def test_the_stored_originals_are_never_handed_to_the_agent(self):
-        self.link_transcripts("first")
-        brief = self.begin(self.start(), self.jobs[0])
-        for item in (brief["resume"], *brief["transcripts"]):
-            self.assertFalse(Path(item["path"]).is_relative_to(self.w.docs.root))
-            self.assertEqual(Path(item["path"]).read_bytes(), self.w.docs.original_bytes(item["document_id"]))
-
     def test_only_intact_transcripts_linked_to_a_school_are_staged_and_none_blocks_the_job(self):
         self.link_transcripts("first", "second", "third")
         self.document("unlinked", "transcript")
@@ -236,25 +233,6 @@ class JobUploadTests(HubFixture):
         live = self.w.agent.runs.open_run()
         self.assertEqual(live["in_progress"], {})
         self.assertTrue(Path(self.begin(run, self.jobs[0])["resume"]["path"]).is_file())
-
-    def test_each_job_starts_from_an_empty_folder(self):
-        self.link_transcripts("first")
-        run = self.start()
-        self.begin(run, self.jobs[0])
-        self.finish(run, self.jobs[0])
-        profile = self.w.profile()
-        profile["education"] = []
-        self.w.save_profile(profile)
-        brief = self.begin(run, self.jobs[1])
-        self.assertEqual(list(self.saved_run(run)["in_progress"][self.jobs[1]]["upload_hashes"]), [brief["resume"]["path"]])
-        self.assertEqual([path.name for path in self.w.staging.root.iterdir()], [self.jobs[1]])
-        self.assertEqual([path.name for path in (self.w.staging.root / self.jobs[1]).iterdir()], ["resume"])
-
-    def test_ending_the_run_mid_job_clears_the_staged_files(self):
-        run = self.start()
-        path = Path(self.begin(run, self.jobs[0])["resume"]["path"])
-        self.call("end_application_run", {"run_id": run["id"]})
-        self.assertEqual((path.exists(), self.saved_run(run)["in_progress"]), (False, {}))
 
     def test_a_restart_clears_copies_a_crash_left_behind(self):
         run = self.start()

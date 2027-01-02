@@ -21,7 +21,8 @@ work in the user's Chrome, and ApplyDesk checks and records each step.
    `begin_job`, `refresh_job` or `write_cover_letter` returned it for the job in progress. Call each tool on its
    own, outside a batch. Upload nothing else.
 4. Never write or send email, in any app or on any site. Skip an application that can only be
-   completed by sending one.
+   completed by sending one. Read email only with `recent_mail`, as `forms` says, for a code or
+   link that a job in progress asks for. Never open Gmail or another mail site in Chrome.
 5. Apply in this conversation. You may have up to five sub-agents fill forms at once, one job each
    in a tab of its own (`workflow`, Sub-agents). Tell each one to use this skill first. Only you,
    the main agent, review each finished form, reserve its submission, click Submit and record the

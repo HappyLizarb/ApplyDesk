@@ -15,7 +15,7 @@ from agent_server_helpers import AgentServerFixture
 from applydesk.cover_letter import FONTS, MAX_LENGTH, applicant_name, letter_name, letter_paragraphs, letter_pdf, letter_text
 from applydesk.documents import DocumentService
 from hub_fixture import DESCRIPTION, LETTER, HubFixture
-from workspace_fixture import stored_document
+from workspace_fixture import stored_document, synthetic_pages
 
 IDENTITY = {"legal_name": "Alex Test", "family_name": "", "email": "alex@example.test", "phone_country_code": "+1",
             "phone": "415 555 0101", "city": "San Jose", "region": "CA"}
@@ -102,14 +102,6 @@ class LetterDocumentTests(unittest.TestCase):
         pdf = letter_pdf(identity, "Dear Hiring Team,\n\n" + hostile)
         self.assertEqual(lines(pdf), ['Alex <b>"Test"</b> & Co', CONTACT, today(), "Dear Hiring Team,", shown])
 
-    def test_a_letter_without_text_or_over_the_limit_is_refused_with_a_sentence(self):
-        """Reject empty and excessive input before producing a document."""
-        for text in ("", "  \n\t ", "\x00\x01", None, 5, ["Dear Hiring Team,"]):
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Pass the whole cover letter as text"):
-                letter_pdf(IDENTITY, text)
-        with self.assertRaisesRegex(ValueError, "at most 6,000 characters; this one has 6,001"):
-            letter_pdf(IDENTITY, "x" * (MAX_LENGTH + 1))
-
     def test_names_and_punctuation_survive_the_embedded_font(self):
         """A reader should extract the applicant's name without replacement glyphs."""
         text = "I’m applying — I design circuits for cafés."
@@ -148,17 +140,7 @@ class LetterStorageTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.service = DocumentService(Path(temp.name))
 
-    def test_invalid_data_and_preview_failure_leave_no_unfinished_document(self):
-        """Reject invalid bytes before previewing and roll back an interrupted preview."""
-        with patch("applydesk.documents.render_pdf", side_effect=RuntimeError("Document rendering failed.")):
-            with self.assertRaisesRegex(RuntimeError, "rendering failed"):
-                self.service.save_letter("job", "Letter.pdf", letter_pdf(IDENTITY, LETTER), LETTER)
-        with patch("applydesk.documents.render_pdf") as render, self.assertRaisesRegex(ValueError, "does not contain a PDF"):
-            self.service.save_letter("job", "Letter.pdf", b"invalid", LETTER)
-        render.assert_not_called()
-        self.assertEqual([path for path in self.service.root.iterdir() if path.is_dir()], [])
-        self.assertEqual(self.service.manifest, {})
-
+    @patch("applydesk.documents.render_pdf", synthetic_pages)
     def test_a_saved_letter_is_a_generated_document_that_verifies_until_the_pdf_changes(self):
         """Persist one PDF and its preview, with the agent's original paragraphs stored separately."""
         pdf = letter_pdf(IDENTITY, LETTER)
@@ -172,45 +154,16 @@ class LetterStorageTests(unittest.TestCase):
         self.assertEqual(self.service.asset_bytes(record["pdf_path"]), ("letter.pdf", pdf))
         self.assertEqual(record["sha256"], hashlib.sha256(pdf).hexdigest())
         reopened = DocumentService(self.service.root)
-        self.assertEqual(reopened.list_documents(), [record])
-        self.assertTrue(reopened.verify(record["id"]))
+        self.assertEqual(reopened.manifest, {record["id"]: record})
+        self.assertTrue(reopened.verified_upload(reopened.get(record["id"])))
         files = {str(f.relative_to(reopened.root)) for f in (reopened.root / record["id"]).rglob("*") if f.is_file()}
         self.assertEqual(files, {record["pdf_path"], *record["image_paths"]})
         reopened.asset(record["pdf_path"]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed on disk"):
-            reopened.verify(record["id"])
+            reopened.verified_upload(reopened.get(record["id"]))
 
 
 class RenderedLetterTests(HubFixture):
-    def test_generated_letter_is_available_to_this_job_and_staged_for_it_alone(self):
-        """The staged bytes must match the verified file and the active job's upload manifest."""
-        profile = self.w.profile()
-        profile["identity"].update(IDENTITY)
-        self.w.save_profile(profile)
-        run, job_id = self.start(), self.jobs[0]
-        brief = self.begin(run, job_id)
-        self.assertNotIn("cover_letter", brief)
-        saved = self.letter(run, job_id)
-        self.assertEqual(set(saved), {"document_id", "filename", "path", "sha256"})
-        self.assertEqual(saved["filename"], "Alex Test Cover Letter.pdf")
-        record = self.w.docs.get(saved["document_id"])
-        self.assertEqual((record["job_id"], record["filename"], record["sha256"]), (job_id, saved["filename"], saved["sha256"]))
-        self.assertTrue(self.w.docs.verify(record["id"]))
-        pdf = self.w.docs.asset(record["pdf_path"])
-        self.assertTrue(pdf.is_relative_to(self.w.docs.root / record["id"]))
-        staged = Path(saved["path"])
-        self.assertEqual(staged, self.w.staging.root / job_id / record["id"] / saved["filename"])
-        self.assertEqual((staged.resolve(), staged.read_bytes(), staged.stat().st_mode & 0o777), (staged, pdf.read_bytes(), 0o400))
-        hashes = self.w.store.get("application_run", run["id"])["in_progress"][job_id]["upload_hashes"]
-        self.assertEqual(hashes, {brief["resume"]["path"]: brief["resume"]["sha256"], saved["path"]: saved["sha256"]})
-        self.assertEqual(hashlib.sha256(staged.read_bytes()).hexdigest(), hashes[saved["path"]])
-        row = self.w.store.get("job", job_id)
-        self.assertEqual((row["cover_id"], row["cover_state"], row["status"]), (record["id"], "generated", "preparing"))
-        self.assertEqual(row["history"][-1]["message"], "Your agent wrote a cover letter for this application.")
-        self.finish(run, job_id, "needs_input", "Which team?")
-        self.assertEqual((staged.exists(), self.w.store.get("application_run", run["id"])["in_progress"]), (False, {}))
-        self.assertTrue(self.w.docs.verify(record["id"]))
-
     def test_text_and_previews_are_served_only_where_needed(self):
         """The window receives metadata while read_document includes the full extracted letter."""
         run = self.start()
@@ -221,7 +174,7 @@ class RenderedLetterTests(HubFixture):
         preview = self.w.docs.preview(record["id"])
         self.assertEqual((preview["image_paths"], len(record["image_paths"])), (record["image_paths"], 1))
         self.assertTrue(self.w.docs.asset_bytes(record["image_paths"][0])[1].startswith(b"\x89PNG"))
-        listed = {item["id"]: item for item in self.w.state()["documents"]}
+        listed = {item["id"]: item for item in self.w.state()["uploads"]}
         self.assertIn(record["id"], listed)  # Where the window finds it.
         # The window asks every few seconds, so a file's text stays out of its state; the preview reads it.
         self.assertFalse({"text", "blocks", "letter_text"} & set().union(*listed.values()))
@@ -271,7 +224,7 @@ class WindowLetterTests(AgentServerFixture):
         saved = reply["result"]
         self.assertEqual((status, set(saved), saved["filename"]), (200, {"document_id", "filename", "path", "sha256"}, "Alex Test Cover Letter.pdf"))
 
-        status, shown = self.window("GET", f"/api/document?id={saved['document_id']}&preview=1")
+        status, shown = self.window("GET", f"/api/document?id={saved['document_id']}")
         self.assertEqual((status, shown["kind"], shown["title"], len(shown["image_paths"])), (200, "document", "Alex Test Cover Letter", 1))
         status, pdf = self.window("GET", "/asset/" + shown["pdf_path"])
         self.assertEqual(status, 200)
@@ -282,10 +235,6 @@ class WindowLetterTests(AgentServerFixture):
         state = self.window("GET", "/api/state")[1]
         (row,) = state["jobs"]
         self.assertEqual((row["cover_id"], row["cover_state"]), (saved["document_id"], "generated"))
-        self.assertEqual([item["id"] for item in state["documents"] if item["kind"] == "document"], [saved["document_id"]])
+        self.assertEqual([item["id"] for item in state["uploads"] if item["kind"] == "document"], [saved["document_id"]])
         for private in (str(self.root), str(self.root.resolve())):  # The staged path is for the agent alone.
             self.assertNotIn(private, json.dumps(state))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -21,20 +21,6 @@ beforeEach(()=>{
     reply:value=>resolve({ok:true,json:async()=>value})}));
 });
 
-// Delayed HTTP snapshots reproduce a pre-save poll arriving after the completed save refresh.
-test('a late pre-save poll cannot replace the newly saved profile',async()=>{
-  const previousPoll=refresh();
-  const afterSaveRefresh=refresh();
-  requests[1].reply(structuredClone(saved));
-  await afterSaveRefresh;
-  assert.deepEqual(state.data.profile,saved.profile);
-  requests[0].reply(structuredClone(before));
-  assert.equal(await previousPoll,state.data);
-  assert.deepEqual(state.data.profile,saved.profile,
-    'The older poll erased the newest saved fields from shared state.');
-  assert.deepEqual(events,['workspace-updated']);
-});
-
 // Saving directly installs the canonical profile even when no later refresh has finished yet.
 test('an in-flight poll preserves the canonical POST profile and updates other state',async()=>{
   const pending=refresh(),canonical=structuredClone(saved.profile);

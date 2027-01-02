@@ -14,9 +14,6 @@ dependencies = [
     "mcp>=2.4,<3",
 ]
 
-[project.optional-dependencies]
-test = ["Pillow>=9.1"]
-
 [project.scripts]
 applydesk = "applydesk_desktop.run:main"
 applydesk-mcp = "applydesk.mcp_helper:main"

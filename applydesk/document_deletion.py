@@ -5,6 +5,7 @@ import shutil
 
 from .agent_contract import object_fields, string
 from .profile_fields import detach_transcript
+from .storage import filled_form
 
 
 class DocumentDeletion:
@@ -69,7 +70,7 @@ class DocumentDeletion:
         identity = record["id"]
         reason = "A file was deleted: " + (record.get("filename") or record.get("title") or "document")
         for job in jobs:
-            filled = job["status"] == "manual_review" and not job.get("removed_at")
+            filled = filled_form(job)
             if not self._references(job, identity) and not (profile_changed and filled):
                 continue
             changes = {key: None for key in ("resume_id", "cover_id") if job.get(key) == identity}
@@ -80,15 +81,17 @@ class DocumentDeletion:
             self.w.store.job(job["id"], event=reason, **changes)
 
     def _clear_cached(self, identity):
-        """Discard finished import results that name this file."""
-        for name, task in list(self.w.tasks.items()):
-            result = task.get("result")
-            if task["status"] != "running" and isinstance(result, dict) and identity in {result.get("id"), result.get("document_id")}:
-                self.w.tasks.pop(name)
+        """Discard the finished import's result when it names this file."""
+        task = self.w.tasks.get("import", {})
+        if task.get("status") != "running" and (task.get("result") or {}).get("id") == identity:
+            del self.w.tasks["import"]
 
 
 class DeletionRecoveryError(RuntimeError):
     """Keep references detached when a staged operation requires startup recovery."""
+
+    def __init__(self):
+        super().__init__("File removal was interrupted. Restart ApplyDesk to recover it.")
 
 
 def _cleanup(directory):
@@ -106,7 +109,7 @@ def _committed(service, identity):
     try:
         records = json.loads(service.manifest_path.read_text())
     except (OSError, ValueError) as error:
-        raise DeletionRecoveryError("File removal was interrupted. Restart ApplyDesk to recover it.") from error
+        raise DeletionRecoveryError from error
     service.manifest = records
     return identity not in records
 
@@ -127,7 +130,7 @@ def remove_unused(service, identity):
                 if staged.exists():
                     staged.rename(directory)
             except OSError as error:
-                raise DeletionRecoveryError("File removal was interrupted. Restart ApplyDesk to recover it.") from error
+                raise DeletionRecoveryError from error
             raise
     return _cleanup(staged)
 

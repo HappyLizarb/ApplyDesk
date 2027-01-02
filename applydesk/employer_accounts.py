@@ -12,7 +12,7 @@ from .storage import now
 MIN_PASSWORD = 12  # Shortest generated password: eight random characters plus one of each required class.
 
 
-def new_password(max_length=None):
+def new_password(max_length):
     """A random password within the site's stated length limit, with upper, lower, digit and symbol."""
     if max_length is not None and (type(max_length) is not int or max_length < MIN_PASSWORD):
         raise ValueError(f"Password limits under {MIN_PASSWORD} characters are unsupported. Ask the user to set this password.")
@@ -95,7 +95,7 @@ class EmployerAccounts:
         if any(item["id"] != record["id"] and item.get("realm") == realm for item in self.store.all("employer_account")):
             raise ValueError("This sign-in page is shared by another employer identity. Sign in manually.")
 
-    def _reserve(self, job, key, origin, realm, max_length=None):
+    def _reserve(self, job, key, origin, realm, max_length):
         """A persisted reservation survives crashes, failed fills, and uncertain HTTP responses."""
         if any(item.get("realm") == realm or origin in {*item.get("claimed_origins", []), item.get("origin")}
                for item in self.store.all("employer_account")):
@@ -110,7 +110,7 @@ class EmployerAccounts:
         self.w.secrets.set(record["secret_key"], password)
         return record, password
 
-    def reset_password(self, job, origin, max_length=None):
+    def reset_password(self, job, origin, max_length):
         """Stage a new password separately until the employer visibly confirms the change."""
         with self.store.lock:
             job, key = self._job(job)
@@ -150,24 +150,25 @@ class EmployerAccounts:
     def _save_correction(self, record, password, origin=None):
         """Invalidate outstanding reports and apply the user's manual correction to every related job."""
         record.pop("issued", None)
+        obsolete = []  # Passwords that no record names once this correction is saved.
         if origin is not None:
             # A job dialog can change the origin. Reserve it before any secret write, even if that write fails.
             record["claimed_origins"] = sorted({*record.get("claimed_origins", []), record["origin"], origin})
             if record["origin"] != origin:
                 record.pop("realm", None)
+                obsolete.append(record["secret_key"])
                 record.update(origin=origin, secret_key="employer-account:" + uuid.uuid4().hex, has_password=False)
             self.store.put("employer_account", record["id"], record)
 
-        pending = None
         if password:
             self.w.secrets.set(record["secret_key"], str(password))
             record.update(has_password=True, status="saved")
-            pending = record.pop("reset_key", None)
+            obsolete.append(record.pop("reset_key", None))
         elif origin is not None:
             record["has_password"] = bool(self.w.secrets.get(record["secret_key"]))
         self.store.put("employer_account", record["id"], record)
-        if pending:
-            self.w.secrets.delete(pending)
+        for key in filter(None, obsolete):
+            self.w.secrets.delete(key)
         for job in self._related(record["id"]):
             self._attach(job, record)
 
@@ -209,8 +210,8 @@ class EmployerAccounts:
 
     def _attach(self, job, record):
         """Application rows reference the shared account without copying its secret."""
-        return self.store.job(job["id"], employer_account_id=record["id"], account=record["account"],
-                              account_origin=record["origin"], has_password=record.get("has_password", False))
+        self.store.job(job["id"], employer_account_id=record["id"], account=record["account"],
+                       account_origin=record["origin"], has_password=record.get("has_password", False))
 
     def display(self, job):
         """Show the same saved account on newly discovered roles without reading its password."""

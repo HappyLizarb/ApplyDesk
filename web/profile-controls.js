@@ -90,10 +90,8 @@ export function bindProfileControls(form) {
     const active=row.querySelector('[name$=".country"]').value==='US'&&row.querySelector('[name$=".sponsorship_required"]').value==='no';
     const button=row.querySelector('[data-us-status]');button.hidden=!active;
     if(active){showStatus(row);return;}
-    row.querySelector('[name$=".immigration_status"]').value='';
-    row.querySelector('[name$=".restrictions"]').value='';
+    for(const key of ['immigration_status','restrictions','clearances'])row.querySelector(`[name$=".${key}"]`).value='';
     button.textContent='Add US status';
-    row.querySelector('[name$=".clearances"]').value='';
   });
   form.addEventListener('click',event=>{
     for(const picker of form.querySelectorAll('.level-picker'))if(!picker.contains(event.target))picker.open=false;

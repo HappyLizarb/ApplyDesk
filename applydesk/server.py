@@ -21,6 +21,17 @@ MAX_BODY = 29 * 1024 * 1024
 AGENT_PREFIX, AGENT_MAX_BODY = "/api/agent/", 1024 * 1024  # The MCP helper's tool calls.
 OUTDATED_SIGN_IN = "This sign-in is no longer valid. Close this window and click Connect in ApplyDesk again."
 
+# These prevent cross-origin reads, framing, caching and script injection.
+HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; "
+                                "object-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"),
+}
+
 
 class AppServer(ThreadingHTTPServer):
     """One ephemeral port and session token per local app launch."""
@@ -46,26 +57,17 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         """URLs, document text, and user input do not belong in console logs."""
 
-    def _headers(self, status, mime, size=0, extra=None):
-        """Prevent cross-origin reads, framing, caching, and script injection."""
+    def _reply(self, status, mime, body=b"", extra=None):
+        """Send one answer with the protective headers."""
         self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; object-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
-        for key, value in (extra or {}).items():
+        for key, value in {"Content-Type": mime, "Content-Length": str(len(body)), **HEADERS, **(extra or {})}.items():
             self.send_header(key, value)
         self.end_headers()
+        self.wfile.write(body)
 
     def _json(self, value, status=200):
         """Encode API responses without interpreting imported content as markup."""
-        body = json.dumps(value).encode()
-        self._headers(status, "application/json; charset=utf-8", len(body))
-        self.wfile.write(body)
+        self._reply(status, "application/json; charset=utf-8", json.dumps(value).encode())
 
     def _local(self):
         """Require the exact loopback Host header, so a renamed host cannot reach the app."""
@@ -93,10 +95,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         """All document previews and state requests share the same local session gate; only Google's answer to a sign-in passes without it."""
         parsed = urlparse(self.path)
-        if parsed.path == "/start":
-            if self._may_start(parse_qs(parsed.query)):
-                self._headers(303, "text/plain", extra={"Location": "/", "Set-Cookie": f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
-                return
+        if parsed.path == "/start" and self._may_start(parse_qs(parsed.query)):
+            cookie = f"applydesk={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
+            return self._reply(303, "text/plain", extra={"Location": "/", "Set-Cookie": cookie})
         # Google's redirect arrives without the cookie, so the single-use state of the sign-in under way stands in for it.
         if parsed.path == "/oauth/google/callback" and self._local():
             result = self.server.workspace.mailbox.google_finish(parse_qs(parsed.query))
@@ -107,9 +108,7 @@ class Handler(BaseHTTPRequestHandler):
             body = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">'
                     '<title>ApplyDesk</title><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"></head>'
                     f'<body><div class="loading">{html.escape(message)}</div>{close}</body></html>').encode()
-            self._headers(200 if result else 403, "text/html; charset=utf-8", len(body))
-            self.wfile.write(body)
-            return
+            return self._reply(200 if result else 403, "text/html; charset=utf-8", body)
         if not self._authorized():
             return self._json({"error": "Open ApplyDesk using its launcher."}, 403)
         try:
@@ -123,9 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/state":
             return self._json(self.server.workspace.state())
         if parsed.path == "/api/document":
-            service = self.server.workspace.docs
-            identity = query.get("id", [""])[0]
-            return self._json(service.preview(identity) if query.get("preview") == ["1"] else service.get(identity))
+            return self._json(self.server.workspace.docs.preview(query.get("id", [""])[0]))
         if parsed.path == "/api/writing-style":
             return self._json({"text": read_style(self.server.workspace)})
         if parsed.path == "/api/profile/export":
@@ -134,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             # Google answers to this launch's own port; the profile's email only saves the user from typing it there.
             address = self.server.workspace.mailbox.google_start(self.server.origin + "/oauth/google/callback",
                                                                  self.server.workspace.profile()["identity"]["email"])
-            return self._headers(302, "text/plain", extra={"Location": address})
+            return self._reply(302, "text/plain", extra={"Location": address})
         if parsed.path.startswith("/asset/"):
             return self._file(*self.server.workspace.docs.asset_bytes(unquote(parsed.path[7:])))
         relative = "index.html" if parsed.path == "/" else unquote(parsed.path).lstrip("/")
@@ -145,9 +142,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file(self, filename, body):
         """Send the exact bytes already read from an authorized local asset."""
-        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        self._headers(200, mime, len(body))
-        self.wfile.write(body)
+        self._reply(200, mimetypes.guess_type(filename)[0] or "application/octet-stream", body)
 
     def _body(self, limit, shape="Expected a JSON object."):
         """Read one bounded JSON object."""
@@ -169,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
         # These take their own locks, so they run without the workspace lock.
         unlocked = {"/api/document/delete": DocumentDeletion(w).delete, "/api/jobs/remove": w.remove_jobs,
                     "/api/mailbox/google/client": w.mailbox.save_client, "/api/mailbox/disconnect": w.mailbox.disconnect,
-                    "/api/job/status": w.store.set_board_status}
+                    "/api/job/status": w.store.set_board_status, "/api/account/password": EmployerAccounts(w).reveal}
         try:
             data = self._body(MAX_BODY)
             if path in unlocked:
@@ -211,8 +206,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {"/api/profile": w.save_profile, "/api/job/add": w.add_job,
                   "/api/import": w.start_import,
                   "/api/resume/details": w.resumes.save_details,
-                  "/api/job/account": accounts.save, "/api/account/password": accounts.reveal,
-                  "/api/account/save": accounts.update,
+                  "/api/job/account": accounts.save, "/api/account/save": accounts.update,
                   "/api/writing-style": lambda data: save_style(w, data), "/api/shutdown": self._shutdown}
         if path not in routes:
             raise ValueError("Unknown action.")

@@ -33,8 +33,6 @@ main:not([data-view=applications]) .page-head h1{font-size:27px;letter-spacing:-
 main[data-view=profile]{padding-bottom:0}
 .panel-heading h2{margin:0;line-height:1.4}
 main button:not(.quiet):not(.doc-link):not(.job-title):not(.row-remove){border-radius:4px}
-main .panel-heading>button:not(.primary){border-color:var(--border)}
-main .panel-heading>button:hover{border-color:var(--accent)}
 .form-grid>label{min-width:0}
 @media(max-width:720px){
   main:not([data-view=applications])>.page-head{margin-bottom:20px}
@@ -92,7 +90,7 @@ main[data-view=profile] .profile-detail-list>.panel-heading{margin-bottom:8px}
 .entry-remove{align-self:start;margin-top:4px;padding:5px 0;font-size:11px}
 /* Supporting browsers size short inline facts to their content, like ordinary text. */
 @supports(field-sizing:content){
-  .entry-education-meta>div{width:auto}
+  .entry-education-meta>div,.entry-gpa-pair>div{width:auto}
   .entry-education-meta input{field-sizing:content;width:auto;min-width:8ch;max-width:100%}
   .profile-entry .date-fields select,.profile-entry .date-fields input{field-sizing:content;max-width:16ch}
   .entry-company,.entry-job-type{width:auto;max-width:100%}
@@ -109,7 +107,6 @@ main[data-view=profile] .profile-detail-list>.panel-heading{margin-bottom:8px}
 .school .school-transcript{margin:10px 0 0 5px;padding:0;border:0}
 .school-transcript .panel-heading{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin:0 0 4px}
 .school-transcript .profile-add{margin:0}
-.school-transcript p{margin:0}
 .school-transcript select{width:auto;max-width:100%;margin:6px 0 0;padding:5px 2px 5px 0;font-size:12px}
 .school-transcript [data-undo-link]{padding:2px 4px;color:var(--accent);font-size:12px}
 @media(max-width:720px){
@@ -179,12 +176,6 @@ main[data-view=profile] .profile-detail-list>.panel-heading{margin-bottom:8px}
 .resume-details .list-primary{margin-left:-4px}
 .resume-details .list-primary input::placeholder{color:var(--muted);opacity:1}
 .resume-details .role-levels{flex:0 1 auto;width:max-content;min-width:min(180px,100%);max-width:min(720px,100%)}
-.resume-details .level-picker{width:100%;margin:0}
-.resume-details .level-picker summary{min-height:32px;padding:5px 2px}
-.resume-details .level-menu{width:min(280px,100%)}
-.resume-details .level-picker summary>span:last-child{flex:none}
-.resume-details .level-menu .check-label{align-items:center;gap:9px}
-.resume-details .level-menu input[type=checkbox]{margin:0;padding:0;flex:0 0 15px}
 
 /* Small bottom actions keep each list open for another entry. */
 .profile-add{display:block;margin-top:6px;padding:4px 0;font-size:12px;color:var(--accent);border:0;background:transparent}
@@ -193,7 +184,6 @@ main[data-view=profile] .profile-detail-list>.panel-heading{margin-bottom:8px}
 .entry-gpa-pair>div{min-width:0;max-width:100%}
 .entry-gpa-pair>span{color:var(--muted)}
 .entry-gpa-pair input{min-width:5ch;max-width:16ch}
-@supports(field-sizing:content){.entry-gpa-pair>div{width:auto}}
 .authorization-status{padding:4px;font-size:12px;color:var(--accent)}
 .authorization-dialog{width:min(520px,calc(100vw - 32px))}
 .authorization-details{display:grid;gap:16px}

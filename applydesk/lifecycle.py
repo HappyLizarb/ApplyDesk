@@ -8,8 +8,6 @@ import subprocess
 import time
 from pathlib import Path
 
-from .account_scope import https_origin
-
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
@@ -56,11 +54,16 @@ class LocalInstance:
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.handle = (self.root / "session.lock").open("a+")
-        try:
-            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.acquired = False
+        for _ in range(5):  # The agent's helper takes this lock for an instant to see whether the app runs.
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                time.sleep(.01)
+                continue
             self.acquired = True
-        except BlockingIOError:
-            self.acquired = False
+            self.handle.truncate(0)  # The last launch's address is dead, and nothing may read it as this one's.
+            break
 
     def existing_url(self):
         """Use only the local launch URL saved by the running instance."""
@@ -90,25 +93,6 @@ def launcher_path():
     if not bundle and built.is_file():
         return built
     return (bundle or module.parent.parent / "ApplyDesk.app") / "Contents/MacOS/ApplyDesk"
-
-
-def open_employer_link(url):
-    """Pass an approved link only over stdin and require Chrome to acknowledge the handoff."""
-    failure = "Could not confirm the link opened in Chrome. Ask the user to open the email and continue manually."
-    if not isinstance(url, str) or not url.isascii() or len(url) > 4096 or re.search(r"[\\\x00-\x20\x7f]", url):
-        raise RuntimeError(failure)
-    try:
-        https_origin(url)
-        launcher, command = launcher_path(), "--open-employer-link"
-        # Older launchers start a workspace for unknown options. Never send a link to one.
-        if command.encode() not in launcher.read_bytes():
-            raise RuntimeError(failure)
-        result = subprocess.run([str(launcher), command], input=url.encode("ascii"), stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=8)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise RuntimeError(failure) from None
-    if result.returncode or result.stdout != b"opened\n":
-        raise RuntimeError(failure)
 
 
 def focus_window(root):

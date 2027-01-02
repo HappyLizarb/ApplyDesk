@@ -17,7 +17,6 @@ class AgentEngine:
         self.w = workspace
         self.stop = threading.Event()
         self.calls = threading.Lock()  # One call at a time keeps each check-and-record step atomic.
-        self.session_id = ""  # The helper session of the latest call.
         self.runs = HubRuns(self)
         self.tools = AgentTools(self)
 
@@ -27,7 +26,6 @@ class AgentEngine:
             raise PermissionError("Connect through the ApplyDesk MCP helper.")
         with self.calls:
             self.check_active()
-            self.session_id = session_id
             return self.tools.call(session_id, name, data)
 
     def check_active(self):

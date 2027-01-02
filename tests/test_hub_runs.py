@@ -166,8 +166,9 @@ class SeveralJobsTests(HubFixture):
             self.begin(run, job_id)
         self.reserve(run, jobs[2])
         ended = self.call("end_application_run", {"run_id": run["id"]})
-        self.assertEqual([(item["job_id"], item["submission_status"]) for item in ended["interrupted_jobs"]],
-                         [(jobs[0], "not_attempted"), (jobs[1], "not_attempted"), (jobs[2], "submission_unknown")])
+        self.assertEqual([(item["job_id"], item["submission_status"], item["receipt_confirmed"]) for item in ended["interrupted_jobs"]],
+                         [(jobs[0], "not_attempted", False), (jobs[1], "not_attempted", False), (jobs[2], "submission_unknown", False)])
+        self.assertEqual([ended[key + "_count"] for key in ("attempted", "uncertain", "submitted", "remaining")], [1, 1, 0, 2])
         self.assertEqual([self.w.store.get("job", job_id)["status"] for job_id in jobs],
                          ["needs_review", "needs_review", "submission_unknown"])
         self.assertEqual((ended["in_progress"], self.w.staging.root.exists()), ([], False))
@@ -285,17 +286,13 @@ class SkippedJobTests(HubFixture):
 
 
 class EndAndRecoveryTests(HubFixture):
-    def test_ending_mid_job_needs_input_and_a_reserved_click_becomes_uncertain(self):
+    def test_a_run_can_be_ended_from_another_session(self):
+        """A session that died may have left a job in progress, even with its click reserved."""
         run = self.start()
         self.begin(run, self.jobs[0])
-        ended = self.call("end_application_run", {"run_id": run["id"]})
-        self.assertEqual((ended["status"], ended["interrupted_jobs"][0]["submission_status"]), ("ended", "not_attempted"))
-        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "needs_review")
-        run = self.start()
-        self.begin(run, self.jobs[1])
-        self.reserve(run, self.jobs[1])
-        self.call("end_application_run", {"run_id": run["id"]}, session=uuid.uuid4().hex)
-        self.assertEqual(self.w.store.get("job", self.jobs[1])["status"], "submission_unknown")
+        self.reserve(run, self.jobs[0])
+        self.assertEqual(self.call("end_application_run", {"run_id": run["id"]}, session=uuid.uuid4().hex)["status"], "ended")
+        self.assertEqual(self.w.store.get("job", self.jobs[0])["status"], "submission_unknown")
 
     def test_restart_interrupts_the_open_run_and_keeps_an_in_flight_click_uncertain(self):
         run = self.start()

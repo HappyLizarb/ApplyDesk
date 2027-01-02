@@ -1,24 +1,19 @@
 """The agent's MCP tools run against a real synthetic workspace without provider or browser access."""
 
-import uuid
-
-from workspace_fixture import WorkspaceFixture
-from applydesk.tool_catalog import AGENT_DEFINITIONS, RUN_TOOLS
+from hub_fixture import HubFixture
+from applydesk.tool_catalog import AGENT_DEFINITIONS
 from applydesk.workspace import PROFILE_CHANGED
 
 
-class AgentToolTests(WorkspaceFixture):
+class AgentToolTests(HubFixture):
+    job_count = 0
+
     def setUp(self):
         """Call tools through the engine exactly as the HTTP endpoint does, with one helper session."""
         super().setUp()
         self.agent = self.w.agent
-        self.session = uuid.uuid4().hex
         self.fact = {"text": "Built a Python data pipeline in a course project.", "kind": "projects",
                      "basis": "User said so in this conversation"}
-
-    def call(self, name, data=None, session=None):
-        """Run one tool call for the current (or a given) helper session."""
-        return self.agent.call(session or self.session, name, {} if data is None else data)
 
     def record(self, facts=(), retract_ids=()):
         """Record facts and retractions in one call."""
@@ -32,12 +27,9 @@ class AgentToolTests(WorkspaceFixture):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.agent.call(self.session, "workspace_overview", data)
 
-    def test_every_run_tool_in_the_catalogue_has_its_handler(self):
-        """A run tool without one would be answered as a document read."""
-        self.assertEqual(set(self.agent.tools.run_tools), set(RUN_TOOLS))
-        self.assertEqual(list(AGENT_DEFINITIONS)[list(AGENT_DEFINITIONS).index("record_job_outcome") + 1], "write_cover_letter")
-        self.assertEqual(AGENT_DEFINITIONS["write_cover_letter"][1], {"run_id": {"type": "string"}, "job_id": {"type": "string"},
-                                                                      "text": {"type": "string"}})
+    def test_every_tool_in_the_catalogue_has_its_handler(self):
+        tools = self.agent.tools
+        self.assertEqual({*tools.run_tools, *tools.unlocked, *tools.locked}, set(AGENT_DEFINITIONS))
 
     def test_all_tools_reject_extra_or_missing_fields_before_dispatch(self):
         """Check the catalog boundary before a handler can read a secret or change the workspace."""

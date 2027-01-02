@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from applydesk.lifecycle import (CHROME, LocalInstance, close_window, focus_window, interface_process,
-                                 launcher_path, open_employer_link, open_window)
+from applydesk.mcp_helper import AppConnection
+from applydesk.lifecycle import CHROME, LocalInstance, close_window, focus_window, interface_process, launcher_path, open_window
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,60 +63,18 @@ class LifecycleTests(unittest.TestCase):
         kill.assert_called_once_with(12345, signal.SIGTERM)
 
 
-class EmployerLinkTests(unittest.TestCase):
-    """Only the mock launcher receives these fictional email links. No browser is opened."""
-
-    def setUp(self):
-        """Give the simulated helper a capability marker, matching a current native build."""
-        root = tempfile.TemporaryDirectory()
-        self.addCleanup(root.cleanup)
-        self.launcher = Path(root.name) / "ApplyDesk"
-        self.launcher.write_bytes(b"--open-employer-link")
-        self.url = "https://careers.example.test/login?ticket=synthetic%2Btoken"
-        self.enterContext(patch("applydesk.lifecycle.launcher_path", return_value=self.launcher))
-        self.launch = self.enterContext(patch("applydesk.lifecycle.subprocess.run"))
-
-    def test_only_stdin_contains_the_link(self):
-        """A confirmed handoff passes the original signed URL byte for byte."""
-        self.launch.return_value = Mock(returncode=0, stdout=b"opened\n")
-        self.assertIsNone(open_employer_link(self.url))
-        self.launch.assert_called_once_with([str(self.launcher), "--open-employer-link"], input=self.url.encode(),
-                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
-
-    def test_old_launcher_and_invalid_urls_do_not_launch(self):
-        """Older builds open the workspace for an unknown command, so check support before using stdin."""
-        for url in [None, "", "http://example.test", "file:///tmp/local", "https://user@example.test",
-                    "https://[invalid", self.url + "\n", self.url + "\\", self.url + "x" * 4096]:
-            with self.subTest(url=url), self.assertRaisesRegex(RuntimeError, "open the email"):
-                open_employer_link(url)
-        self.launcher.write_bytes(b"--focus-interface")
-        with self.assertRaisesRegex(RuntimeError, "open the email"):
-            open_employer_link(self.url)
-        self.launch.assert_not_called()
-
-    def test_no_retry_or_sensitive_error_after_uncertain_delivery(self):
-        """Only the exact acknowledgment and successful exit confirm Chrome accepted the event."""
-        self.launch.side_effect = [OSError(self.url), subprocess.TimeoutExpired(self.url, 8),
-                                   Mock(returncode=1, stdout=b"opened\n"), Mock(returncode=0, stdout=b""),
-                                   Mock(returncode=0, stdout=self.url.encode())]
-        for attempt in range(1, 6):
-            with self.assertRaisesRegex(RuntimeError, "open the email") as error:
-                open_employer_link(self.url)
-            self.assertNotIn("synthetic", str(error.exception))
-            self.assertEqual(self.launch.call_count, attempt)
-
-
 class StartupTests(unittest.TestCase):
     def test_window_focus_failure_keeps_service_available(self):
-        """A locked or unavailable desktop must not kill the local application service."""
+        """A locked or unavailable desktop, or a window helper that takes too long, must not kill the local application service."""
         import run
         args = SimpleNamespace(data_dir=Path("/tmp/fixture"), no_open=False, port=0)
-        with patch.object(run.argparse.ArgumentParser, "parse_args", return_value=args), patch.object(run.sys, "platform", "darwin"):
-            with patch.object(run, "LocalInstance"), patch.object(run, "Workspace"), patch.object(run, "AppServer") as server:
-                server.return_value.launch_url = self.url
-                with patch.object(run, "open_window", side_effect=RuntimeError("Window not visible")) as window, patch.object(run, "close_workspace"), patch("builtins.print"):
-                    run.main()
-        server.return_value.serve_forever.assert_called_once()
+        for problem in (RuntimeError("Window not visible"), subprocess.TimeoutExpired("ApplyDesk", 5)):
+            with patch.object(run.argparse.ArgumentParser, "parse_args", return_value=args), patch.object(run.sys, "platform", "darwin"):
+                with patch.object(run, "LocalInstance"), patch.object(run, "Workspace"), patch.object(run, "AppServer") as server:
+                    server.return_value.launch_url = self.url
+                    with patch.object(run, "open_window", side_effect=problem) as window, patch.object(run, "close_workspace"), patch("builtins.print"):
+                        run.main()
+            server.return_value.serve_forever.assert_called_once()
         self.assertNotIn("synthetic", window.call_args.args[0])  # Chrome's command line is visible to other programs.
 
     def setUp(self):
@@ -186,12 +144,25 @@ class StartupTests(unittest.TestCase):
             self.assertFalse(second.acquired)
             first.publish(self.url)
             self.assertEqual(second.existing_url(), self.url)
+            first.close()
+            # The next launch holds the lock before it serves: the address of the last one must not be read as its own.
+            first = LocalInstance(self.root)
+            self.assertTrue(first.acquired)
+            self.assertIsNone(second.existing_url())
+            self.assertIsNone(AppConnection(self.root).published())
         finally:
             first.close()
             second.close()
         third = LocalInstance(self.root)
         self.assertTrue(third.acquired)
         third.close()
+
+    def test_a_helper_looking_at_the_lock_does_not_stop_a_launch(self):
+        """The agent's helper holds the lock for a few microseconds to see whether the app runs, also while it starts."""
+        with patch("applydesk.lifecycle.fcntl.flock", side_effect=[BlockingIOError, None]):
+            instance = LocalInstance(self.root)
+        self.addCleanup(instance.close)
+        self.assertTrue(instance.acquired)
 
     def test_a_source_checkout_finds_the_launcher_it_built(self):
         module = self.root / "applydesk/lifecycle.py"

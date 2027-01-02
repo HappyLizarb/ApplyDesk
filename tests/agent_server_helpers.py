@@ -32,7 +32,8 @@ class AgentServerFixture(unittest.TestCase):
         self.instance = LocalInstance(self.root)
         self.workspace = Workspace(self.root, secrets=MemorySecrets())
         self.server = AppServer(self.workspace)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # Shutting down waits for the serving loop's next look, which by default comes only every half second.
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.instance.publish(self.server.launch_url)
 
@@ -45,19 +46,23 @@ class AgentServerFixture(unittest.TestCase):
         self.instance.close()
         self.temporary.cleanup()
 
-    def send(self, method, path, body=None, headers=None):
-        """One request with exactly these headers; returns the status and the reply, parsed when it is JSON."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+    def raw(self, method, path, body=None, headers=None):
+        """One request with exactly these headers, a forged Host among them; returns the status, the headers and the body."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
             connection.request(method, path, body, headers or {})
             response = connection.getresponse()
-            content = response.read()
+            return response.status, dict(response.getheaders()), response.read()
         finally:
             connection.close()
+
+    def send(self, method, path, body=None, headers=None):
+        """The status and the reply of one request, parsed when it is JSON."""
+        status, _, content = self.raw(method, path, body, headers)
         try:
-            return response.status, json.loads(content)
+            return status, json.loads(content)
         except ValueError:
-            return response.status, content
+            return status, content
 
     def window(self, method, path, data=None, **headers):
         """A request as the app's own window sends it; a named header replaces its default, and text is sent as written."""

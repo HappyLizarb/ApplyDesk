@@ -26,6 +26,9 @@ const disclosures=[...yesNo,['decline','Prefer not to disclose']];
 const disciplinaryKinds=[['','Not specified'],['academic','Academic'],['workplace','Workplace'],['both','Both']];
 const usStates=['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'District of Columbia', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming'];
 let draft=null;
+// The veteran answer as this page last knew it to be saved; it is the one answer here that the agent can record.
+let savedService;
+const serviceAnswer=()=>state.data.profile.preferences.veteran_service||'unknown';
 
 // Native labeled controls keep the canonical profile editable without hidden guesses.
 function field(name,key,value,options=null) {
@@ -103,16 +106,12 @@ function readForm(form) {
   });
   result.test_scores=Object.fromEntries(Object.keys(testScores).map(key=>[key,String(values.get('test_scores.'+key)||'').trim()]));
   result.skills=String(values.get('skills')||'').split(/[,\n]/).map(item=>item.trim()).filter(Boolean);
-  result.preferences={disability:values.get('disability'),
-    age_18_or_older:values.get('age_18_or_older')||'unknown',
+  const read=(keys,blank)=>Object.fromEntries(keys.map(key=>[key,String(values.get(key)||blank).trim()]));
+  result.preferences={...read(['disability','age_18_or_older','disciplinary_action','drivers_license','willing_to_relocate','veteran','veteran_service','hispanic'],'unknown'),
+    ...read(['pronouns','race','ethnicity','gender'],''),...read(['minimum_salary_currency'],'USD'),
     relative_companies:values.getAll('relative_companies').map(name=>name.trim()),
-    disciplinary_action:values.get('disciplinary_action')||'unknown',
     disciplinary_kind:values.get('disciplinary_action')==='yes'?String(values.get('disciplinary_kind')||''):'',
-    pronouns:String(values.get('pronouns')||'').trim(),
-    drivers_license:values.get('drivers_license')||'unknown',willing_to_relocate:values.get('willing_to_relocate')||'unknown',
     drivers_license_state:values.get('drivers_license')==='yes'&&values.get('identity.country')==='US'?String(values.get('drivers_license_state')||''):'',
-    minimum_salary_currency:values.get('minimum_salary_currency')||'USD',veteran:values.get('veteran'),veteran_service:values.get('veteran_service')||'unknown',
-    race:String(values.get('race')||'').trim(),ethnicity:String(values.get('ethnicity')||'').trim(),hispanic:values.get('hispanic'),gender:String(values.get('gender')||'').trim(),
     minimum_salary:String(values.get('minimum_salary')||'').replace(/[,\s$]/g,'').replace(/^0+/,'')};
   result.confirmed=values.has('confirmed');
   return result;
@@ -143,6 +142,7 @@ function readRow(form,values,section,index,fields,node) {
 // Confirmation is reset by edits, so a previous confirmation cannot approve new facts.
 export function renderProfile(root) {
   const profile=draft||state.data.profile;
+  savedService=serviceAnswer();
   root.innerHTML=`<div class="page-head"><h1>Profile</h1><a class="small" href="/api/profile/export" download="applydesk-profile.json">Export JSON</a></div>
     <form id="profile-form"><section class="panel"><div class="panel-heading"><div><h2>Personal details</h2></div>${confirmationTag}</div>
     ${identityGroups.map(group=>identityGroup(group,profile.identity)).join('')}${informationMarkup(profile.preferences,profile.identity)}${disclosuresMarkup(profile.preferences)}${sectionMarkup('websites',profile,true)}
@@ -162,6 +162,17 @@ export function renderProfile(root) {
   form.addEventListener('click',event=>handleProfileClick(event,form,root));
 }
 
+// Show an answer the agent recorded meanwhile, unless the user changed it here, so that the next save keeps it.
+export function syncProfile() {
+  const earlier=savedService,answer=serviceAnswer();savedService=answer;
+  if(earlier===undefined||earlier===answer)return;
+  if(draft?.preferences.veteran_service===earlier)draft.preferences.veteran_service=answer;
+  const form=document.querySelector('#profile-form'),select=form?.elements.namedItem('veteran_service');
+  if(select?.value!==earlier)return;
+  select.value=answer;
+  form.querySelector('[data-protected-veteran]').hidden=answer==='no';
+}
+
 // Every major section shows saved confirmation; unsaved edits remain drafts until saved.
 function updateProfileBadges(form,confirmed) {
   for(const badge of form.querySelectorAll('[data-profile-confirmation]')){
@@ -173,18 +184,15 @@ function updateProfileBadges(form,confirmed) {
 // Capture changes once and update the visible controls without replacing focused fields.
 function captureProfileEdit(event,form) {
   if(event.target.name==='veteran_service')updateVeteranFollowUp(form,event.target.value);
+  // An answer opens the follow-up beside it; any other answer closes it and drops its choice.
+  const followUp=(selector,name,open)=>{
+    form.querySelector(selector).hidden=!open;
+    if(!open)form.elements.namedItem(name).value='';
+  };
   // Ask for the state of issue only for a licensed driver with a US address.
-  if(['drivers_license','identity.country'].includes(event.target.name)){
-    const followUp=form.querySelector('[data-license-state]');
-    followUp.hidden=!(form.elements.namedItem('drivers_license').value==='yes'&&form.elements.namedItem('identity.country').value==='US');
-    if(followUp.hidden)form.elements.namedItem('drivers_license_state').value='';
-  }
-  // A Yes opens the follow-up beside it; any other answer closes it and drops its choice.
-  if(event.target.name==='disciplinary_action'){
-    const followUp=form.querySelector('[data-disciplinary-kind]');
-    followUp.hidden=event.target.value!=='yes';
-    if(followUp.hidden)form.elements.namedItem('disciplinary_kind').value='';
-  }
+  if(['drivers_license','identity.country'].includes(event.target.name))followUp('[data-license-state]','drivers_license_state',
+    form.elements.namedItem('drivers_license').value==='yes'&&form.elements.namedItem('identity.country').value==='US');
+  if(event.target.name==='disciplinary_action')followUp('[data-disciplinary-kind]','disciplinary_kind',event.target.value==='yes');
   if(event.target.name!=='confirmed')form.elements.confirmed.checked=false;
   draft=readForm(form);
   if(/^experiences\.\d+\.(start|end)$/.test(event.target.name))updateEntryDurations(form);
@@ -251,10 +259,15 @@ function filledRows(section,rows) {
 // Profile saves are explicit and retain a draft if the local API rejects a field.
 async function saveProfile(form,root) {
   await busy(form.querySelector('[type=submit]'),async()=>{
-    const submitted=readForm(form),payload={...submitted};draft=submitted;
+    const submitted=draft=readForm(form);
+    await refresh();  // What the agent recorded since the last look joins the draft, which is what is about to be saved.
+    const payload={...submitted};
     payload.preferences={...submitted.preferences,relative_companies:[...new Set(submitted.preferences.relative_companies.filter(Boolean))]};
     for(const section of Object.keys(sections))payload[section]=filledRows(section,payload[section]);
-    const saved=await persistProfile(payload);await refresh();
+    const saved=await api('profile',payload);
+    // The service answers with the profile as saved; a poll answered earlier must not put an older one back.
+    if(saved.revision>=(state.data.profile?.revision??0))state.data.profile=saved;
+    await refresh();
     const current=form.isConnected?readForm(form):draft;
     if(JSON.stringify(current)!==JSON.stringify(submitted)){
       draft=current;toast('Profile saved. Your newer edits are still unsaved.');return;
@@ -263,11 +276,4 @@ async function saveProfile(form,root) {
     if(root.isConnected&&state.view==='profile')renderProfile(root);
     toast(saved.confirmed?'Profile confirmed and saved.':'Changes saved. Confirm your profile when ready to prepare applications.');
   });
-}
-
-// The service answers with the profile as saved; a poll answered earlier must not put an older one back.
-async function persistProfile(payload) {
-  const saved=await api('profile',payload);
-  if(saved.revision>=(state.data.profile?.revision??0))state.data.profile=saved;
-  return saved;
 }

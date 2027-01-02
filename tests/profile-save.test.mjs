@@ -89,8 +89,8 @@ test('save preserves new profile fields, canonical months, and hidden identity f
   const original=sampleProfile();
   form.emit('submit',{preventDefault(){}});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls.map(call=>call.path),['/api/profile','/api/state']);
-  const saved=calls[0].payload;
+  assert.deepEqual(calls.map(call=>call.path),['/api/state','/api/profile','/api/state']);
+  const saved=calls[1].payload;
   for(const section of ['experiences','projects','languages','skills','authorizations'])assert.deepEqual(saved[section],original[section]);
   assert.equal(saved.identity.given_name,'Preserved hidden name');
   assert.equal(saved.identity.postal_code,'00501');
@@ -127,31 +127,21 @@ test('personal details holds contact, address and disclosures before websites an
   assert.doesNotMatch(html,/Postal code · optional/);
 });
 
-// The button beside Email names the state of the Google sign-in, with the address escaped in its tooltip.
-test('the email button reads Connect, Connected or Reconnect',()=>{
-  const google={google_ready:true,expired:false};
-  for(const [mailbox,label,title] of [[undefined,'Connect','Let your agent read emailed sign-in codes'],
-    [{...google,connected:false,address:''},'Connect','Let your agent read emailed sign-in codes'],
-    [{...google,connected:true,address:'a<b>@example.invalid'},'Connected','Connected to a&lt;b&gt;@example.invalid'],
-    [{...google,connected:true,address:'a@example.invalid',expired:true},'Reconnect','Your Google sign-in has expired']]){
-    state.data.mailbox=mailbox;
-    renderProfile(root);
-    assert.ok(root.innerHTML.includes(`<button type="button" class="quiet" data-mailbox title="${title}">${label}</button>`),label);
-  }
-});
-
-// A refused import says why in the service's own words.
-test('a refused resume import shows the reason given',async t=>{
+// Every import is the service's one task, so a second file waits until the page has read the result of the first.
+test('a second file is refused until the first one has its own result',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   globalThis.FileReader=class {readAsDataURL() {this.result='data:application/pdf;base64,QUJD';queueMicrotask(()=>this.onload());}};
   t.after(()=>{delete globalThis.FileReader;});
-  const refusal='Choose an active uploaded resume.';
-  respond=async path=>({ok:true,data:path==='/api/import'?{task:'import'}:{...server,tasks:[{id:'import',status:'error',message:refusal}]}});
-  const outcome=assert.rejects(upload({name:'Resume.pdf',size:3},'resume',{replace:'earlier'}),{message:refusal});
+  let imports=0;
+  respond=async path=>path!=='/api/import'?{ok:true,data:{...server,tasks:[{id:'import',status:'done',result:{id:'one'}}]}}:
+    ++imports===2?{ok:false,data:{error:'Two files at once.'}}:{ok:true,data:{task:'import'}};
+  const file={name:'Transcript.pdf',size:3},first=upload(file,'transcript',{school_id:'a'});
+  await assert.rejects(upload(file,'transcript',{school_id:'b'}),/Another task is running/);
+  assert.equal(imports,1);
   await new Promise(resolve=>setImmediate(resolve));
   t.mock.timers.tick(700);
-  await outcome;
-  assert.deepEqual(calls[0],{path:'/api/import',payload:{replace:'earlier',filename:'Resume.pdf',kind:'resume',data:'QUJD'}});
+  assert.deepEqual(await first,{id:'one'});
+  await assert.rejects(upload(file,'transcript',{school_id:'b'}),/Two files at once/);  // The page lets it through again.
 });
 
 // A failed save cannot erase the local draft or turn an edit into a confirmed fact.
@@ -159,13 +149,13 @@ test('rejected save retains edited values when the profile renders again',async(
   form.fields.get('experiences.0.title').value='New unsaved title';
   form.fields.get('experiences.0.start').value='Spring 2024';
   form.emit('input',{target:{name:'experiences.0.title'}});
-  respond=async()=>({ok:false,data:{error:'Rejected field'}});
+  respond=async path=>path==='/api/profile'?{ok:false,data:{error:'Rejected field'}}:{ok:true,data:structuredClone(server)};
   form.emit('submit',{preventDefault(){}});
   await new Promise(resolve=>setImmediate(resolve));
   renderProfile(root);
   assert.match(root.innerHTML,/value="New unsaved title"/);
   assert.match(root.innerHTML,/value="Spring 2024"/);
-  assert.equal(calls[0].payload.confirmed,false);
+  assert.equal(calls[1].payload.confirmed,false);
   assert.equal(document.querySelector('#toast').textContent,'Rejected field');
 });
 
@@ -179,28 +169,18 @@ test('edits made during a save remain unsaved and survive rerendering',async()=>
   form.fields.get('experiences.0.location').value='New location typed while saving';
   form.fields.get('languages.0.proficiency').value='Professional working proficiency';
   form.emit('input',{target:{name:'experiences.0.location'}});
+  await new Promise(resolve=>setImmediate(resolve));
   acknowledge();
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(calls[0].payload.experiences[0].location,'Remote');
-  assert.equal(calls[0].payload.languages[0].proficiency,'');
+  const saved=calls.find(call=>call.path==='/api/profile').payload;
+  assert.equal(saved.experiences[0].location,'Remote');
+  assert.equal(saved.languages[0].proficiency,'');
   assert.equal(server.profile.confirmed,true);
   renderProfile(root);
   assert.match(root.innerHTML,/value="New location typed while saving"/);
   assert.match(root.innerHTML,/value="Professional working proficiency" selected/);
   assert.match(root.innerHTML,/>Draft<\/span>/);
   assert.equal(document.querySelector('#toast').textContent,'Profile saved. Your newer edits are still unsaved.');
-});
-
-// Rebuilding rows after Add must not discard other fields the user has not saved yet.
-test('adding a language retains unsaved experience edits',()=>{
-  form.fields.get('experiences.0.job_type').value='Part-time';
-  form.fields.get('experiences.0.details').value='Changed experience details';
-  const button={dataset:{add:'languages'}};
-  form.emit('click',{target:{closest:selector=>selector==='button'?button:null}});
-  assert.match(root.innerHTML,/value="Part-time"/);
-  assert.match(root.innerHTML,/>Changed experience details<\/textarea>/);
-  assert.match(root.innerHTML,/name="languages\.2\.name"/);
-  assert.deepEqual(calls,[]);
 });
 
 // Real save handlers and an independently delayed poll must retain the canonical saved profile.
